@@ -74,7 +74,21 @@ class LlmEngine(context: Context) {
 
     // ------------------------------------------------------------------ API pública
 
-    suspend fun load(file: File, nCtx: Int, threads: Int) = mutex.withLock {
+    private val guard = ctx.getSharedPreferences("gpu_guard", Context.MODE_PRIVATE)
+    private val _gpuCrashed = MutableStateFlow(false)
+    /** true si la GPU hizo fallar el motor: la app la desactiva sola. */
+    val gpuCrashed: StateFlow<Boolean> = _gpuCrashed.asStateFlow()
+    fun ackGpuCrash() { _gpuCrashed.value = false }
+
+    suspend fun load(file: File, nCtx: Int, threads: Int, gpuWanted: Boolean = false) = mutex.withLock {
+        var gpu = gpuWanted
+        // Si la carga anterior con GPU no terminó (el proceso murió), se desactiva para no entrar en bucle.
+        if (gpu && guard.getBoolean("pending", false)) {
+            guard.edit().putBoolean("pending", false).apply()
+            _gpuCrashed.value = true
+            gpu = false
+        }
+        if (gpu) guard.edit().putBoolean("pending", true).commit()
         _state.value = EngineState.Loading
         try {
             // Recarga (p. ej. al cambiar los hilos): primero se libera el modelo anterior. Si no, su memoria
@@ -97,11 +111,12 @@ class LlmEngine(context: Context) {
                     putString("path", file.absolutePath); putInt("nCtx", nCtx)
                     putInt("threads", useThreads); putInt("rid", rid)
                     putString("libDir", ctx.applicationInfo.nativeLibraryDir)
-                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2)
+                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2); putBoolean("gpu", gpu)
                 }
             })
             val r = waiter.await()
             if (r.getBoolean("ok")) {
+                guard.edit().putBoolean("pending", false).apply()
                 _systemInfo.value = r.getString("sys").orEmpty()
                 _state.value = EngineState.Ready(file.name)
             }

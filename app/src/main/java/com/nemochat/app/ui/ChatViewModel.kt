@@ -72,12 +72,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             combine(
                 models.installed,
                 settings.map { it.contextSize }.distinctUntilChanged(),
-                settings.map { it.threads }.distinctUntilChanged(),
+                settings.map { it.threads to it.gpu }.distinctUntilChanged(),
             ) { f, c, t -> Triple(f, c, t) }
                 .collectLatest { (f, c, t) ->
                     stop()
-                    if (f != null) engine.load(f, c, t) else engine.unload()
+                    if (f != null) engine.load(f, c, t.first, t.second) else engine.unload()
                 }
+        }
+        viewModelScope.launch {
+            engine.gpuCrashed.collect { c ->
+                if (c) { engine.ackGpuCrash(); a.settings.update { it.copy(gpu = false) } }
+            }
         }
         // Si el proceso del motor muere (p. ej. por memoria), se recarga solo (máx. 2 veces seguidas).
         viewModelScope.launch {
@@ -85,7 +90,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (st is EngineState.Error && st.canAutoRetry && autoRetries > 0) {
                     autoRetries--
                     delay(1500)
-                    models.installed.value?.let { engine.load(it, a.settings.value.contextSize, a.settings.value.threads) }
+                    models.installed.value?.let { engine.load(it, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.gpu) }
                 }
             }
         }
@@ -194,7 +199,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (st is UiStatus.Error && !st.fromDownload) {
             val f = models.installed.value ?: return
             autoRetries = 2
-            viewModelScope.launch { engine.load(f, a.settings.value.contextSize, a.settings.value.threads) }
+            viewModelScope.launch { engine.load(f, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.gpu) }
         } else {
             models.clearError()
             models.startDownload(a.settings.value.modelUrl)

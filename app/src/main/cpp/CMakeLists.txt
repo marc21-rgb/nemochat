@@ -31,6 +31,20 @@ set(LLAMA_CURL           OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP          OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          OFF CACHE BOOL "" FORCE)   # sin -march=native (compilamos en x86 para ARM)
 
+# GPU opcional (Vulkan): se compila como librería aparte (libnemo-gpu-vulkan.so) que solo se carga si el
+# usuario activa la casilla en Configuración. Necesita glslc (viene en el NDK) y las cabeceras SPIRV.
+option(NEMO_GPU "Compilar el backend de GPU (Vulkan)" ON)
+if(NEMO_GPU)
+    set(_glslc "${ANDROID_NDK}/shader-tools/linux-x86_64/glslc")
+    if(EXISTS "${_glslc}")
+        set(Vulkan_GLSLC_EXECUTABLE "${_glslc}" CACHE FILEPATH "" FORCE)
+        set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+        message(STATUS "NemoChat: backend Vulkan activado (${_glslc})")
+    else()
+        message(WARNING "NemoChat: no se encontró glslc; se compila sin GPU")
+    endif()
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/CMakeLists.txt")
     add_subdirectory(llama.cpp llama_build EXCLUDE_FROM_ALL)
 else()
@@ -46,3 +60,9 @@ add_library(nemo_jni SHARED llama_jni.cpp)
 find_library(log-lib log)
 target_link_libraries(nemo_jni PRIVATE llama ${log-lib})
 target_compile_options(nemo_jni PRIVATE -O3 -fvisibility=hidden)
+
+if(TARGET ggml-vulkan)
+    # Nombre distinto para que ggml_backend_load_all_from_path NO lo cargue solo.
+    set_target_properties(ggml-vulkan PROPERTIES OUTPUT_NAME "nemo-gpu-vulkan")
+    add_dependencies(nemo_jni ggml-vulkan)
+endif()

@@ -153,11 +153,13 @@ bool decode_chunked(Engine *e, const std::vector<llama_token> &toks, size_t from
 
 }  // namespace
 
+static std::string g_gpu;
+
 extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint n_ctx, jint n_threads,
-                                                 jstring jlib_dir, jintArray jcpus, jboolean pin) {
+                                                 jstring jlib_dir, jintArray jcpus, jboolean pin, jboolean gpu) {
     try {
         // Carga las variantes de CPU (.so) y elige la mejor para este procesador; después inicia llama.
         static std::once_flag once;
@@ -176,6 +178,24 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
         llama_model_params mp = llama_model_default_params();
         // La carga por mmap (pesos paginados desde disco, menos RAM residente) es el modo por defecto.
         mp.n_gpu_layers = 0;
+        g_gpu = "";
+        if (gpu) {
+            // Aceleración GPU opcional (Vulkan). La librería va aparte y solo se carga si el usuario lo pide.
+            static bool tried = false;
+            if (!tried) {
+                tried = true;
+                if (!lib_dir.empty()) ggml_backend_load((lib_dir + "/libnemo-gpu-vulkan.so").c_str());
+            }
+            ggml_backend_dev_t gd = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+            if (!gd) gd = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
+            if (gd) {
+                mp.n_gpu_layers = 999;
+                const char *dn = ggml_backend_dev_description(gd);
+                g_gpu = dn ? dn : "GPU";
+            } else {
+                g_gpu = "no disponible";
+            }
+        }
 
         llama_model *model = llama_model_load_from_file(path.c_str(), mp);
         if (!model) {
@@ -386,6 +406,7 @@ JNIEXPORT jstring JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeSystemInfo(JNIEnv *env, jobject) {
     std::string s;
     try { const char *c = llama_print_system_info(); s = c ? c : ""; } catch (...) {}
+    if (!g_gpu.empty()) s = "GPU: " + g_gpu + " | " + s;
     return env->NewStringUTF(s.c_str());
 }
 

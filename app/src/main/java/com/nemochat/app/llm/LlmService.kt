@@ -63,7 +63,7 @@ class LlmService : Service() {
             }
             val h = NativeLlama.nativeLoad(
                 d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"),
-                d.getString("libDir").orEmpty(), d.getIntArray("cpus") ?: IntArray(0), d.getBoolean("pin"),
+                d.getString("libDir").orEmpty(), d.getIntArray("cpus") ?: IntArray(0), d.getBoolean("pin"), d.getBoolean("gpu"),
             )
             if (h == 0L) return fail(NativeLlama.nativeLastError().ifBlank { "No se pudo cargar el modelo." })
             handle = h

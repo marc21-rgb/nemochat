@@ -102,6 +102,16 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     vm.updateSettings { it.copy(threads = v.toInt()) }
                 }
 
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(checked = s.gpu, onCheckedChange = { v -> vm.updateSettings { it.copy(gpu = v) } })
+                    Column(Modifier.weight(1f)) {
+                        Text("Aceleración por GPU (experimental)", style = MaterialTheme.typography.titleSmall)
+                        Text("Usa la GPU (Vulkan) junto con la CPU. Puede ir más rápido o más lento según tu móvil: " +
+                            "compara los tok/s. Si falla, se desactiva sola. Recarga el modelo.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Text("Contexto máximo", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(2048, 4096, 8192, 16384).forEach { c ->

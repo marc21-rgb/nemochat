@@ -30,6 +30,9 @@ jobs:
           java-version: 17
 
       # El servidor de GitHub ya trae el SDK de Android: solo añadimos lo que falta.
+      - name: Dependencias para la GPU (Vulkan)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq spirv-headers libvulkan-dev glslang-tools
+
       - name: Instalar componentes de Android
         run: |
           SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
