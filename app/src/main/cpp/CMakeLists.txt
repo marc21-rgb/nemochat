@@ -39,6 +39,15 @@ if(NEMO_GPU)
     if(EXISTS "${_glslc}")
         set(Vulkan_GLSLC_EXECUTABLE "${_glslc}" CACHE FILEPATH "" FORCE)
         set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+        # El NDK trae vulkan.h pero no vulkan.hpp: se descargan las cabeceras oficiales completas.
+        include(FetchContent)
+        FetchContent_Declare(vk_headers GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+            GIT_TAG main GIT_SHALLOW TRUE)
+        FetchContent_GetProperties(vk_headers)
+        if(NOT vk_headers_POPULATED)
+            FetchContent_Populate(vk_headers)
+        endif()
+        include_directories(BEFORE "${vk_headers_SOURCE_DIR}/include")
         # Al compilar para Android CMake solo busca paquetes en el NDK; dejamos que mire también en el sistema.
         set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
         foreach(_d /usr/share/cmake/SPIRV-Headers /usr/lib/cmake/SPIRV-Headers /usr/share/cmake/spirv-headers)
