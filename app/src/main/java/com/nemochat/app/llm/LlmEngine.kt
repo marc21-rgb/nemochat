@@ -42,6 +42,10 @@ class LlmEngine(context: Context) {
     private val _state = MutableStateFlow<EngineState>(EngineState.Unloaded)
     val state: StateFlow<EngineState> = _state.asStateFlow()
 
+    private val _systemInfo = MutableStateFlow("")
+    /** Instrucciones de CPU que usa el motor (para comprobar que se aprovecha el procesador). */
+    val systemInfo: StateFlow<String> = _systemInfo.asStateFlow()
+
     private val _stats = MutableStateFlow<GenStats?>(null)
     /** Estadísticas de la última generación terminada con éxito. */
     val lastStats: StateFlow<GenStats?> = _stats.asStateFlow()
@@ -83,15 +87,24 @@ class LlmEngine(context: Context) {
             val m = ensureBound()
             val rid = ++loadId
             val waiter = CompletableDeferred<Bundle>().also { loadWaiter = it }
+            // Rendimiento: en modo automático se usan solo los núcleos rápidos del procesador y se fijan a ellos.
+            val fast = performanceCores()
+            val auto = threads <= 0
+            val useThreads = if (!auto) threads else if (fast.size >= 2) fast.size.coerceAtMost(8) else autoThreads()
             m.send(Message.obtain(null, LlmProto.MSG_LOAD).also {
                 it.replyTo = replies
                 it.data = Bundle().apply {
                     putString("path", file.absolutePath); putInt("nCtx", nCtx)
-                    putInt("threads", if (threads > 0) threads else autoThreads()); putInt("rid", rid)
+                    putInt("threads", useThreads); putInt("rid", rid)
+                    putString("libDir", ctx.applicationInfo.nativeLibraryDir)
+                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2)
                 }
             })
             val r = waiter.await()
-            if (r.getBoolean("ok")) _state.value = EngineState.Ready(file.name)
+            if (r.getBoolean("ok")) {
+                _systemInfo.value = r.getString("sys").orEmpty()
+                _state.value = EngineState.Ready(file.name)
+            }
             else throw EngineException(r.getString("error") ?: "No se pudo cargar el modelo.")
         } catch (e: CancellationException) {
             throw e
@@ -192,6 +205,21 @@ class LlmEngine(context: Context) {
             _state.value = EngineState.Error(DIED_MESSAGE, canAutoRetry = st is EngineState.Ready)
         }
     }
+
+    /**
+     * Núcleos «rápidos» (los de mayor frecuencia: el principal y los medios). Los núcleos pequeños de
+     * un móvil son varias veces más lentos y, al repartir el trabajo a partes iguales, frenan a todos.
+     * Devuelve vacío si el sistema no deja leer las frecuencias o todos los núcleos son iguales.
+     */
+    private fun performanceCores(): IntArray = try {
+        val n = Runtime.getRuntime().availableProcessors()
+        val freq = IntArray(n) { i ->
+            try { File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toInt() } catch (_: Exception) { 0 }
+        }
+        val max = freq.max()
+        val fast = freq.indices.filter { max > 0 && freq[it] >= max * 0.7 }
+        if (fast.size in 2 until n) fast.toIntArray() else IntArray(0)
+    } catch (_: Exception) { IntArray(0) }
 
     private fun autoThreads() = (Runtime.getRuntime().availableProcessors() * 0.6).toInt().coerceIn(2, 6)
 

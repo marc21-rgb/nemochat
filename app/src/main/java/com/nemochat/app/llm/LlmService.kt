@@ -61,10 +61,14 @@ class LlmService : Service() {
             if (!NativeLlama.ensureLoaded()) {
                 return fail("No se pudo cargar el motor de IA nativo (${NativeLlama.loadError ?: "desconocido"}). ¿Tu dispositivo es ARM de 64 bits?")
             }
-            val h = NativeLlama.nativeLoad(d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"))
+            val h = NativeLlama.nativeLoad(
+                d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"),
+                d.getString("libDir").orEmpty(), d.getIntArray("cpus") ?: IntArray(0), d.getBoolean("pin"),
+            )
             if (h == 0L) return fail(NativeLlama.nativeLastError().ifBlank { "No se pudo cargar el modelo." })
             handle = h
-            send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", true) }
+            val sys = try { NativeLlama.nativeSystemInfo() } catch (_: Throwable) { "" }
+            send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", true); putString("sys", sys) }
         } catch (e: Throwable) {
             fail("Error inesperado al cargar el modelo: ${e.javaClass.simpleName}")
         }

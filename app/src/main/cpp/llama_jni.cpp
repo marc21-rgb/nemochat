@@ -52,6 +52,9 @@ struct Engine {
     // Tokens que hay ahora mismo en la caché KV (prompt + respuesta ya decodificados).
     // Permite reutilizar el prefijo común entre turnos y no reprocesar toda la conversación.
     std::vector<llama_token> cached;
+    // Grupo de hilos propio (prioridad alta, espera activa y, si se puede, fijado a los núcleos rápidos).
+    ggml_threadpool_t threadpool = nullptr;
+    void (*threadpool_free)(ggml_threadpool_t) = nullptr;
 };
 
 using Msgs = std::vector<std::pair<std::string, std::string>>;
@@ -153,10 +156,21 @@ bool decode_chunked(Engine *e, const std::vector<llama_token> &toks, size_t from
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint n_ctx, jint n_threads) {
+Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint n_ctx, jint n_threads,
+                                                 jstring jlib_dir, jintArray jcpus, jboolean pin) {
     try {
+        // Carga las variantes de CPU (.so) y elige la mejor para este procesador; después inicia llama.
         static std::once_flag once;
-        std::call_once(once, [] { llama_backend_init(); });
+        std::string lib_dir = jstr(env, jlib_dir);
+        std::call_once(once, [&] {
+            if (!lib_dir.empty()) ggml_backend_load_all_from_path(lib_dir.c_str());
+            llama_backend_init();
+        });
+        ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        if (!cpu_dev) {
+            set_error("No se encontró el motor de CPU para este dispositivo (se necesita un procesador ARM de 64 bits).");
+            return 0;
+        }
 
         std::string path = jstr(env, jpath);
         llama_model_params mp = llama_model_default_params();
@@ -190,7 +204,31 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
         e->ctx = ctx;
         e->vocab = llama_model_get_vocab(model);
         e->n_ctx = (int)llama_n_ctx(ctx);
-        LOGI("Modelo cargado. n_ctx=%d threads=%d", e->n_ctx, n_threads);
+
+        // Grupo de hilos de alto rendimiento. Si algo falla, llama usa su grupo por defecto.
+        try {
+            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(cpu_dev);
+            auto tp_new = (ggml_threadpool_t (*)(struct ggml_threadpool_params *))
+                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
+            auto tp_free = (void (*)(ggml_threadpool_t))
+                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free");
+            if (tp_new && tp_free) {
+                ggml_threadpool_params tp = ggml_threadpool_params_default(n_threads);
+                tp.prio = GGML_SCHED_PRIO_HIGH;
+                tp.poll = 50;                       // espera activa moderada entre tokens: menos latencia
+                if (pin && jcpus) {
+                    jsize n = env->GetArrayLength(jcpus);
+                    std::vector<jint> cpus(n);
+                    env->GetIntArrayRegion(jcpus, 0, n, cpus.data());
+                    for (jint c : cpus) if (c >= 0 && c < GGML_MAX_N_THREADS) tp.cpumask[c] = true;
+                    tp.strict_cpu = n > 0;          // solo núcleos rápidos (los pequeños frenan a los grandes)
+                }
+                e->threadpool = tp_new(&tp);
+                e->threadpool_free = tp_free;
+                if (e->threadpool) llama_attach_threadpool(ctx, e->threadpool, e->threadpool);
+            }
+        } catch (...) { e->threadpool = nullptr; }
+        LOGI("Modelo cargado. n_ctx=%d threads=%d pin=%d pool=%d", e->n_ctx, n_threads, (int)pin, e->threadpool != nullptr);
         return reinterpret_cast<jlong>(e);
     } catch (const std::exception &ex) {
         set_error(std::string("Error al cargar el modelo: ") + ex.what());
@@ -337,9 +375,18 @@ Java_com_nemochat_app_llm_NativeLlama_nativeFree(JNIEnv *, jobject, jlong handle
     if (!e) return;
     try {
         if (e->ctx) llama_free(e->ctx);
+        if (e->threadpool && e->threadpool_free) e->threadpool_free(e->threadpool);
         if (e->model) llama_model_free(e->model);
     } catch (...) {}
     delete e;
+}
+
+// Descripción de las instrucciones de CPU que está usando el motor (NEON, DOTPROD, MATMUL_INT8…).
+JNIEXPORT jstring JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeSystemInfo(JNIEnv *env, jobject) {
+    std::string s;
+    try { const char *c = llama_print_system_info(); s = c ? c : ""; } catch (...) {}
+    return env->NewStringUTF(s.c_str());
 }
 
 JNIEXPORT jstring JNICALL

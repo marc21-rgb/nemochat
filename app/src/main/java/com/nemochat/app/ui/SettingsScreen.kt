@@ -28,6 +28,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     val download by vm.models.download.collectAsStateWithLifecycle()
     val installed by vm.models.installed.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
+    val sysInfo by vm.engine.systemInfo.collectAsStateWithLifecycle()
 
     var url by rememberSaveable { mutableStateOf(s.modelUrl) }
     var confirm by remember { mutableStateOf<String?>(null) }
@@ -52,6 +53,10 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 val mi = remember { ActivityManager.MemoryInfo() }
                 val am = LocalContext.current.getSystemService(ActivityManager::class.java)
                 am.getMemoryInfo(mi)
+                if (sysInfo.isNotBlank()) {
+                    Text("Motor: " + sysInfo.replace(Regex("\\s+"), " ").trim(),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text("Memoria del dispositivo: ${formatBytes(mi.totalMem)} totales · ${formatBytes(mi.availMem)} libres",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when (val d = download) {
@@ -93,7 +98,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     null) { v -> vm.updateSettings { it.copy(maxTokens = (v / 64).toInt() * 64) } }
 
                 SliderRow("Hilos de CPU", if (s.threads == 0) "automático" else "${s.threads}", s.threads.toFloat(), 0f..8f, 7,
-                    "Más hilos suelen dar más velocidad hasta cierto punto (mira los tok/s). Cambiarlo recarga el modelo.") { v ->
+                    "Automático usa solo los núcleos rápidos de tu procesador (lo mejor en casi todos los móviles). Si pruebas un número, mira los tok/s. Cambiarlo recarga el modelo.") { v ->
                     vm.updateSettings { it.copy(threads = v.toInt()) }
                 }
 
