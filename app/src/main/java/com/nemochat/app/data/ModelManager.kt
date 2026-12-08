@@ -191,7 +191,7 @@ class ModelManager(
                 val n = it.name.lowercase()
                 n.endsWith(".gguf") && "mmproj" !in n && "imatrix" !in n && !Regex("-\\d{5}-of-\\d{5}").containsMatchIn(n)
             }
-        if (files.isEmpty()) throw ModelException("El repositorio no contiene ningún archivo .gguf utilizable (los archivos divididos en partes no están soportados; pega el enlace de un archivo concreto).")
+        if (files.isEmpty()) throw ModelException("No se encontró un archivo .gguf único en ese repositorio (los modelos divididos en partes no se descargan automáticamente). Pulsa «Pegar enlace directo a un .gguf» y pega el enlace de un archivo concreto.")
 
         // Preferencia: cuantizaciones equilibradas; si no, la más cercana a ~4 GB.
         val pref = listOf("q4_k_m", "q4_k_s", "q4_k_xl", "q4_0", "iq4_xs", "iq4_nl", "q5_k_m", "q5_k_s", "q3_k_l", "q6_k", "q8_0")

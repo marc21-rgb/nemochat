@@ -211,6 +211,7 @@ private fun StatusLine(status: UiStatus) {
 
 @Composable
 fun ModelSetupCard(status: UiStatus, vm: ChatViewModel, modifier: Modifier = Modifier, compact: Boolean = false) {
+    var showLinkDialog by remember { mutableStateOf(false) }
     ElevatedCard(modifier.fillMaxWidth().padding(if (compact) 0.dp else 20.dp)) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (status) {
@@ -220,6 +221,7 @@ fun ModelSetupCard(status: UiStatus, vm: ChatViewModel, modifier: Modifier = Mod
                     Text("Son unos 4 GB. Se recomienda usar Wi-Fi. Después la app funciona 100 % sin conexión.",
                         textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                     Button(onClick = vm::retry) { Icon(Icons.Default.Download, null); Spacer(Modifier.width(8.dp)); Text("Descargar modelo") }
+                    OutlinedButton(onClick = { showLinkDialog = true }) { Icon(Icons.Default.Link, null); Spacer(Modifier.width(8.dp)); Text("Usar otro enlace") }
                 }
                 is UiStatus.Resolving -> {
                     CircularProgressIndicator()
@@ -244,10 +246,38 @@ fun ModelSetupCard(status: UiStatus, vm: ChatViewModel, modifier: Modifier = Mod
                         style = MaterialTheme.typography.titleMedium)
                     Text(status.message, style = MaterialTheme.typography.bodyMedium)
                     Button(onClick = vm::retry) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Reintentar") }
+                    if (status.fromDownload) {
+                        OutlinedButton(onClick = { showLinkDialog = true }) {
+                            Icon(Icons.Default.Link, null); Spacer(Modifier.width(8.dp)); Text("Pegar enlace directo a un .gguf")
+                        }
+                    }
                 }
                 is UiStatus.Ready -> {}
             }
         }
+    }
+
+    if (showLinkDialog) {
+        var link by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text("Enlace del modelo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pega el enlace directo a un archivo .gguf. En Hugging Face: abre el archivo dentro del repositorio " +
+                            "y copia la dirección de esa página (o el enlace de descarga).", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = link, onValueChange = { link = it }, singleLine = true,
+                        placeholder = { Text("https://huggingface.co/…/modelo.gguf") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = link.isNotBlank(), onClick = { vm.downloadFrom(link); showLinkDialog = false }) { Text("Descargar") }
+            },
+            dismissButton = { TextButton(onClick = { showLinkDialog = false }) { Text("Cancelar") } },
+        )
     }
 }
 
