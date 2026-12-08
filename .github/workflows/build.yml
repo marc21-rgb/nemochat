@@ -72,3 +72,8 @@ jobs:
           gh release create "build-${{ github.run_number }}" out/*.apk \
             --title "NemoChat (compilación ${{ github.run_number }})" \
             --notes "APK compilado automáticamente. Instala NemoChat-release.apk (o NemoChat-debug.apk si no aparece)."
+          # Versión fija «ULTIMA»: siempre es la más reciente y sale la primera de la lista.
+          gh release delete ultima --yes --cleanup-tag 2>/dev/null || true
+          gh release create ultima out/*.apk --latest \
+            --title "ULTIMA - NemoChat (compilación ${{ github.run_number }})" \
+            --notes "La versión más reciente. Instala NemoChat-release.apk."
