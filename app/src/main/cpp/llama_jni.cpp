@@ -133,7 +133,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
 
         std::string path = jstr(env, jpath);
         llama_model_params mp = llama_model_default_params();
-        mp.use_mmap = true;   // los pesos se paginan desde disco: menos RAM residente
+        // La carga por mmap (pesos paginados desde disco, menos RAM residente) es el modo por defecto.
         mp.n_gpu_layers = 0;
 
         llama_model *model = llama_model_load_from_file(path.c_str(), mp);
