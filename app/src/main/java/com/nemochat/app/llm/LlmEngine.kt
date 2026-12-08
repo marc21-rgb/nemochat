@@ -73,6 +73,12 @@ class LlmEngine(context: Context) {
     suspend fun load(file: File, nCtx: Int, threads: Int) = mutex.withLock {
         _state.value = EngineState.Loading
         try {
+            // Recarga (p. ej. al cambiar los hilos): primero se libera el modelo anterior. Si no, su memoria
+            // cuenta como ocupada y la comprobación de RAM daría una falsa alarma.
+            service?.let {
+                try { it.send(Message.obtain(null, LlmProto.MSG_UNLOAD)) } catch (_: Exception) {}
+                delay(1000)
+            }
             checkMemory(file, nCtx)?.let { throw EngineException(it) }
             val m = ensureBound()
             val rid = ++loadId
