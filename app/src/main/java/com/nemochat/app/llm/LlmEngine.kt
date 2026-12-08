@@ -276,7 +276,7 @@ class LlmEngine(context: Context) {
             try { File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toInt() } catch (_: Exception) { 0 }
         }
         val max = freq.max()
-        val fast = freq.indices.filter { max > 0 && freq[it] >= max * 0.7 }
+        val fast = freq.indices.filter { max > 0 && freq[it] >= max * 0.85 }
         if (fast.size in 2 until n) fast.toIntArray() else IntArray(0)
     } catch (_: Exception) { IntArray(0) }
 
