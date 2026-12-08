@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -53,6 +54,8 @@ struct Engine {
     // Permite reutilizar el prefijo común entre turnos y no reprocesar toda la conversación.
     std::vector<llama_token> cached;
     // Grupo de hilos propio (prioridad alta, espera activa y, si se puede, fijado a los núcleos rápidos).
+    bool turbo = false;
+    ggml_backend_dev_t cpu_dev = nullptr;
     ggml_threadpool_t threadpool = nullptr;
     void (*threadpool_free)(ggml_threadpool_t) = nullptr;
 };
@@ -225,29 +228,8 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
         e->vocab = llama_model_get_vocab(model);
         e->n_ctx = (int)llama_n_ctx(ctx);
 
-        // Grupo de hilos de alto rendimiento. Si algo falla, llama usa su grupo por defecto.
-        try {
-            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(cpu_dev);
-            auto tp_new = (ggml_threadpool_t (*)(struct ggml_threadpool_params *))
-                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
-            auto tp_free = (void (*)(ggml_threadpool_t))
-                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free");
-            if (tp_new && tp_free) {
-                ggml_threadpool_params tp = ggml_threadpool_params_default(n_threads);
-                tp.prio = turbo ? GGML_SCHED_PRIO_HIGH : GGML_SCHED_PRIO_NORMAL;
-                tp.poll = turbo ? 100 : 50;                       // espera activa moderada entre tokens: menos latencia
-                if (pin && jcpus) {
-                    jsize n = env->GetArrayLength(jcpus);
-                    std::vector<jint> cpus(n);
-                    env->GetIntArrayRegion(jcpus, 0, n, cpus.data());
-                    for (jint c : cpus) if (c >= 0 && c < GGML_MAX_N_THREADS) tp.cpumask[c] = true;
-                    tp.strict_cpu = n > 0;          // solo núcleos rápidos (los pequeños frenan a los grandes)
-                }
-                e->threadpool = tp_new(&tp);
-                e->threadpool_free = tp_free;
-                if (e->threadpool) llama_attach_threadpool(ctx, e->threadpool, e->threadpool);
-            }
-        } catch (...) { e->threadpool = nullptr; }
+        e->turbo = turbo;
+        e->cpu_dev = cpu_dev;
         LOGI("Modelo cargado. n_ctx=%d threads=%d pin=%d pool=%d", e->n_ctx, n_threads, (int)pin, e->threadpool != nullptr);
         return reinterpret_cast<jlong>(e);
     } catch (const std::exception &ex) {
@@ -387,6 +369,77 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
 JNIEXPORT void JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeStop(JNIEnv *, jobject, jlong handle) {
     if (auto *e = reinterpret_cast<Engine *>(handle)) e->stop.store(true);
+}
+
+// Fija el nº de hilos. En modo Turbo crea además un grupo de hilos con prioridad alta y espera activa.
+JNIEXPORT void JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeApplyThreads(JNIEnv *, jobject, jlong handle, jint n) {
+    auto *e = reinterpret_cast<Engine *>(handle);
+    if (!e || n < 1) return;
+    try {
+        if (e->threadpool) {
+            llama_attach_threadpool(e->ctx, nullptr, nullptr);
+            if (e->threadpool_free) e->threadpool_free(e->threadpool);
+            e->threadpool = nullptr;
+        }
+        llama_set_n_threads(e->ctx, n, n);
+        if (e->turbo && e->cpu_dev) {
+            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(e->cpu_dev);
+            auto tp_new = (ggml_threadpool_t (*)(struct ggml_threadpool_params *))
+                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
+            auto tp_free = (void (*)(ggml_threadpool_t))
+                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free");
+            if (tp_new && tp_free) {
+                ggml_threadpool_params tp = ggml_threadpool_params_default(n);
+                tp.prio = GGML_SCHED_PRIO_HIGH;
+                tp.poll = 100;
+                e->threadpool = tp_new(&tp);
+                e->threadpool_free = tp_free;
+                if (e->threadpool) llama_attach_threadpool(e->ctx, e->threadpool, e->threadpool);
+            }
+        }
+    } catch (...) {}
+}
+
+// Mide cuántos tokens por segundo da cada nº de hilos candidato (decodifica unos pocos tokens de prueba).
+// Cada prueba se corta a los ~6 s para no tardar si algo va muy lento. Devuelve tok/s por candidato.
+JNIEXPORT jfloatArray JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeTune(JNIEnv *env, jobject, jlong handle, jintArray jcand) {
+    auto *e = reinterpret_cast<Engine *>(handle);
+    jsize n = jcand ? env->GetArrayLength(jcand) : 0;
+    std::vector<jint> cand(n);
+    std::vector<jfloat> out(n, 0.f);
+    if (n > 0) env->GetIntArrayRegion(jcand, 0, n, cand.data());
+    try {
+        if (e && e->ctx) {
+            llama_token tok = llama_vocab_bos(e->vocab);
+            if (tok < 0) tok = 0;
+            for (jsize i = 0; i < n; i++) {
+                llama_set_n_threads(e->ctx, cand[i], cand[i]);
+                llama_memory_clear(llama_get_memory(e->ctx), true);
+                const int warm = 2, steps = 12;
+                auto t0 = std::chrono::steady_clock::now();
+                int done = 0; bool ok = true;
+                for (int k = 0; k < warm + steps && ok; k++) {
+                    if (k == warm) t0 = std::chrono::steady_clock::now();
+                    llama_batch b = llama_batch_get_one(&tok, 1);
+                    if (llama_decode(e->ctx, b) != 0) { ok = false; break; }
+                    if (k >= warm) {
+                        done++;
+                        double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                        if (el > 6.0) break;
+                    }
+                }
+                double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                out[i] = (ok && done > 0 && el > 0) ? (jfloat)(done / el) : 0.f;
+            }
+            llama_memory_clear(llama_get_memory(e->ctx), true);
+            e->cached.clear();
+        }
+    } catch (...) {}
+    jfloatArray arr = env->NewFloatArray(n);
+    if (arr && n > 0) env->SetFloatArrayRegion(arr, 0, n, out.data());
+    return arr;
 }
 
 JNIEXPORT void JNICALL

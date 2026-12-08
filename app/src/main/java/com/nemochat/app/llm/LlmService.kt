@@ -68,7 +68,30 @@ class LlmService : Service() {
             )
             if (h == 0L) return fail(NativeLlama.nativeLastError().ifBlank { "No se pudo cargar el modelo." })
             handle = h
-            val sys = try { NativeLlama.nativeSystemInfo() } catch (_: Throwable) { "" }
+            // Autoajuste: la primera vez se mide qué nº de hilos va más rápido en ESTE móvil y se recuerda.
+            val threads = d.getInt("threads")
+            val auto = d.getBoolean("pin")   // «pin» = modo automático de hilos
+            var tuneNote = ""
+            var use = threads
+            if (auto) {
+                val key = "t_${d.getString("path").orEmpty().substringAfterLast('/')}_${d.getBoolean("gpu")}"
+                val sp = getSharedPreferences("tune", MODE_PRIVATE)
+                val saved = sp.getInt(key, 0)
+                if (saved > 0) { use = saved; tuneNote = "hilos $saved (autoajustado)" }
+                else {
+                    val cores = Runtime.getRuntime().availableProcessors()
+                    val cand = listOf(threads, threads + 2, cores, threads - 1).filter { it in 2..cores }.distinct().take(4).toIntArray()
+                    val r = try { NativeLlama.nativeTune(h, cand) } catch (_: Throwable) { FloatArray(0) }
+                    val bi = r.indices.maxByOrNull { r[it] } ?: -1
+                    if (bi >= 0 && r[bi] > 0f) {
+                        use = cand[bi]
+                        sp.edit().putInt(key, use).apply()
+                        tuneNote = "hilos $use (medido: " + cand.indices.joinToString(", ") { "${cand[it]}→%.1f".format(r[it]) } + " tok/s)"
+                    }
+                }
+            }
+            try { NativeLlama.nativeApplyThreads(h, use) } catch (_: Throwable) {}
+            val sys = (if (tuneNote.isNotEmpty()) "$tuneNote | " else "") + (try { NativeLlama.nativeSystemInfo() } catch (_: Throwable) { "" })
             send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", true); putString("sys", sys) }
         } catch (e: Throwable) {
             fail("Error inesperado al cargar el modelo: ${e.javaClass.simpleName}")
