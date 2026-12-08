@@ -13,8 +13,8 @@ android {
         applicationId = "com.nemochat.app"
         minSdk = 31          // Android 12
         targetSdk = 35       // Android 15
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "compilación " + (System.getenv("GITHUB_RUN_NUMBER") ?: "local")
 
         // Solo arm64: todos los móviles de 8-12 GB de RAM lo son. Reduce el APK a la mitad.
         ndk { abiFilters += "arm64-v8a" }

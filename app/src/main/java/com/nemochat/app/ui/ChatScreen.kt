@@ -193,6 +193,10 @@ private fun ChatDrawer(
 
 // --------------------------------------------------------------------------- estado
 
+fun appVersion(ctx: android.content.Context): String = try {
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+} catch (_: Exception) { "" }
+
 @Composable
 private fun StatusLine(status: UiStatus) {
     val (label, color) = when (status) {
@@ -211,6 +215,8 @@ private fun StatusLine(status: UiStatus) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+        val ver = appVersion(androidx.compose.ui.platform.LocalContext.current).removePrefix("compilación ")
+        if (ver.isNotBlank()) Text("  ·  v$ver", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

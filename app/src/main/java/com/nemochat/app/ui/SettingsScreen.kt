@@ -53,6 +53,8 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 val mi = remember { ActivityManager.MemoryInfo() }
                 val am = LocalContext.current.getSystemService(ActivityManager::class.java)
                 am.getMemoryInfo(mi)
+                Text("Versión de la app: " + appVersion(androidx.compose.ui.platform.LocalContext.current),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (sysInfo.isNotBlank()) {
                     Text("Motor: " + sysInfo.replace(Regex("\\s+"), " ").trim(),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
