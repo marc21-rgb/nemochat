@@ -234,7 +234,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
                     ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free");
             if (tp_new && tp_free) {
                 ggml_threadpool_params tp = ggml_threadpool_params_default(n_threads);
-                tp.prio = GGML_SCHED_PRIO_HIGH;
+                tp.prio = turbo ? GGML_SCHED_PRIO_HIGH : GGML_SCHED_PRIO_NORMAL;
                 tp.poll = turbo ? 100 : 50;                       // espera activa moderada entre tokens: menos latencia
                 if (pin && jcpus) {
                     jsize n = env->GetArrayLength(jcpus);

@@ -148,7 +148,7 @@ class LlmEngine(context: Context) {
                     putString("path", file.absolutePath); putInt("nCtx", nCtx)
                     putInt("threads", useThreads); putInt("rid", rid)
                     putString("libDir", ctx.applicationInfo.nativeLibraryDir)
-                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2); putBoolean("gpu", gpu); putBoolean("turbo", turbo)
+                    putIntArray("cpus", fast); putBoolean("pin", false)  // fijar hilos a núcleos dejó el motor casi parado en algunos móviles; putBoolean("gpu", gpu); putBoolean("turbo", turbo)
                 }
             })
             val r = waiter.await()
