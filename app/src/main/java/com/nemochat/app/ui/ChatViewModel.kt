@@ -12,6 +12,7 @@ import com.nemochat.app.llm.EngineException
 import com.nemochat.app.llm.EngineState
 import com.nemochat.app.llm.GenParams
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
