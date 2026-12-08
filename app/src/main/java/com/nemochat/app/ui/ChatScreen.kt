@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -81,6 +82,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Default.Menu, "Conversaciones") }
                     },
@@ -124,7 +126,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                             LazyColumn(
                                 state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 items(messages, key = { it.id }) { m ->
                                     val isLast = m == messages.last()
@@ -165,7 +167,7 @@ private fun ChatDrawer(
     list: List<Conversation>, activeId: Long,
     onNew: () -> Unit, onOpen: (Long) -> Unit, onDelete: (Conversation) -> Unit, onSettings: () -> Unit,
 ) {
-    ModalDrawerSheet {
+    ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Text("Conversaciones", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 12.dp))
         FilledTonalButton(onClick = onNew, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Nuevo chat")
@@ -208,7 +210,7 @@ private fun StatusLine(status: UiStatus) {
         }
         is UiStatus.Importing -> "Importando…" to MaterialTheme.colorScheme.tertiary
         is UiStatus.Loading -> "Cargando modelo…" to MaterialTheme.colorScheme.tertiary
-        is UiStatus.Ready -> (if (status.asleep) "En reposo (RAM libre)" else "Listo") to MaterialTheme.colorScheme.primary
+        is UiStatus.Ready -> (if (status.asleep) "En reposo (RAM libre)" else "Listo") to MaterialTheme.colorScheme.tertiary
         is UiStatus.Error -> "Error" to MaterialTheme.colorScheme.error
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -338,14 +340,13 @@ private fun MessageFooter(m: ChatMessage, showCopy: Boolean, regenLabel: String?
 private fun EmptyChat(ready: Boolean, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     val ideas = listOf("Explícame algo interesante", "Ayúdame a escribir un correo", "Dame ideas para la cena", "Resume un concepto difícil")
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Default.AutoAwesome, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(12.dp))
-        Text("¿En qué puedo ayudarte?", style = MaterialTheme.typography.headlineSmall)
+        Text("¿En qué puedo ayudarte?", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
         Text("Todo se ejecuta en tu teléfono, sin conexión.", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ideas.forEach { idea -> SuggestionChip(onClick = { onPick(idea) }, enabled = ready, label = { Text(idea) }) }
+            ideas.forEach { idea -> SuggestionChip(onClick = { onPick(idea) }, enabled = ready, shape = RoundedCornerShape(16.dp), label = { Text(idea) }) }
         }
     }
 }
@@ -355,29 +356,22 @@ private fun EmptyChat(ready: Boolean, onPick: (String) -> Unit, modifier: Modifi
 @Composable
 private fun Bubble(m: ChatMessage, typing: Boolean) {
     val isUser = m.role == "user"
-    val bg = when {
-        m.isError -> MaterialTheme.colorScheme.errorContainer
-        isUser -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val fg = when {
-        m.isError -> MaterialTheme.colorScheme.onErrorContainer
-        isUser -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-        Surface(
-            color = bg, contentColor = fg,
-            shape = RoundedCornerShape(20.dp, 20.dp, if (isUser) 4.dp else 20.dp, if (isUser) 20.dp else 4.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (typing) TypingDots() else SelectionContainer {
-                    // Markdown solo en respuestas del modelo; tus mensajes y los errores van en texto plano
-                    if (isUser || m.isError) Text(m.text, style = MaterialTheme.typography.bodyLarge)
-                    else MarkdownText(m.text)
+    when {
+        isUser -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.widthIn(max = 300.dp)) {
+                SelectionContainer {
+                    Text(m.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
                 }
             }
+        }
+        m.isError -> Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(14.dp))
+        }
+        // Respuesta del modelo: sin burbuja, a todo el ancho, como en ChatGPT
+        else -> Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+            if (typing) TypingDots() else SelectionContainer { MarkdownText(m.text) }
         }
     }
 }
@@ -402,25 +396,36 @@ private fun InputBar(
     value: String, onValueChange: (String) -> Unit, enabled: Boolean, generating: Boolean,
     onSend: () -> Unit, onStop: () -> Unit,
 ) {
-    Surface(tonalElevation = 3.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            OutlinedTextField(
-                value = value, onValueChange = onValueChange,
-                modifier = Modifier.weight(1f), enabled = enabled && !generating,
-                placeholder = { Text(if (enabled) "Escribe un mensaje…" else "Esperando al modelo…") },
-                shape = RoundedCornerShape(24.dp), maxLines = 5,
-            )
-            if (generating) {
-                FilledIconButton(onClick = onStop, Modifier.size(52.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                    Icon(Icons.Default.Stop, "Detener generación")
-                }
-            } else {
-                FilledIconButton(onClick = onSend, Modifier.size(52.dp), enabled = enabled && value.isNotBlank()) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Enviar")
+            Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+                TextField(
+                    value = value, onValueChange = onValueChange,
+                    modifier = Modifier.weight(1f), enabled = enabled && !generating,
+                    placeholder = { Text(if (enabled) "Pregunta lo que quieras" else "Esperando al modelo…") },
+                    maxLines = 6,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
+                )
+                val canSend = enabled && value.isNotBlank()
+                FilledIconButton(
+                    onClick = if (generating) onStop else onSend,
+                    enabled = generating || canSend,
+                    modifier = Modifier.padding(bottom = 4.dp).size(40.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                ) {
+                    if (generating) Icon(Icons.Default.Stop, "Detener generación", Modifier.size(20.dp))
+                    else Icon(Icons.Default.ArrowUpward, "Enviar", Modifier.size(22.dp))
                 }
             }
         }
