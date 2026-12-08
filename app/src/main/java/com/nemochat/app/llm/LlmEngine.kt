@@ -82,7 +82,7 @@ class LlmEngine(context: Context) {
     val gpuCrashed: StateFlow<Boolean> = _gpuCrashed.asStateFlow()
     fun ackGpuCrash() { _gpuCrashed.value = false }
 
-    private data class LoadArgs(val file: File, val nCtx: Int, val threads: Int, val gpu: Boolean)
+    private data class LoadArgs(val file: File, val nCtx: Int, val threads: Int, val gpu: Boolean, val turbo: Boolean)
     @Volatile private var lastArgs: LoadArgs? = null
     @Volatile private var lastActivity = System.currentTimeMillis()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -110,14 +110,14 @@ class LlmEngine(context: Context) {
         lastActivity = System.currentTimeMillis()
         if (_state.value !is EngineState.Sleeping) return
         val a = lastArgs ?: throw EngineException("No se pudo reactivar el modelo. Pulsa «Reintentar».")
-        load(a.file, a.nCtx, a.threads, a.gpu)
+        load(a.file, a.nCtx, a.threads, a.gpu, a.turbo)
         val st = _state.value
         if (st is EngineState.Error) throw EngineException(st.message)
     }
 
-    suspend fun load(file: File, nCtx: Int, threads: Int, gpuWanted: Boolean = false) = mutex.withLock {
+    suspend fun load(file: File, nCtx: Int, threads: Int, gpuWanted: Boolean = false, turbo: Boolean = false) = mutex.withLock {
         lastActivity = System.currentTimeMillis()
-        lastArgs = LoadArgs(file, nCtx, threads, gpuWanted)
+        lastArgs = LoadArgs(file, nCtx, threads, gpuWanted, turbo)
         var gpu = gpuWanted
         // Si la carga anterior con GPU no terminó (el proceso murió), se desactiva para no entrar en bucle.
         if (gpu && guard.getBoolean("pending", false)) {
@@ -148,7 +148,7 @@ class LlmEngine(context: Context) {
                     putString("path", file.absolutePath); putInt("nCtx", nCtx)
                     putInt("threads", useThreads); putInt("rid", rid)
                     putString("libDir", ctx.applicationInfo.nativeLibraryDir)
-                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2); putBoolean("gpu", gpu)
+                    putIntArray("cpus", fast); putBoolean("pin", auto && fast.size >= 2); putBoolean("gpu", gpu); putBoolean("turbo", turbo)
                 }
             })
             val r = waiter.await()

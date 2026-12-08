@@ -3,7 +3,7 @@ package com.nemochat.app.llm
 /** Protocolo (Messenger) entre la app y el proceso del motor (:llm). */
 object LlmProto {
     // app -> servicio
-    const val MSG_LOAD = 1       // path:String, nCtx:Int, threads:Int, rid:Int, libDir:String, cpus:Int[], pin:Boolean, gpu:Boolean
+    const val MSG_LOAD = 1       // path:String, nCtx:Int, threads:Int, rid:Int, libDir:String, cpus:Int[], pin:Boolean, gpu:Boolean, turbo:Boolean
     const val MSG_GENERATE = 2   // gid:Int, roles:String[], contents:String[], maxTokens, temp, topP, topK
     const val MSG_STOP = 3
     const val MSG_UNLOAD = 4

@@ -20,6 +20,7 @@ class LlmService : Service() {
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg -> onMessage(msg); true })
 
     @Volatile private var handle = 0L
+    @Volatile private var turbo = false
 
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
@@ -63,7 +64,7 @@ class LlmService : Service() {
             }
             val h = NativeLlama.nativeLoad(
                 d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"),
-                d.getString("libDir").orEmpty(), d.getIntArray("cpus") ?: IntArray(0), d.getBoolean("pin"), d.getBoolean("gpu"),
+                d.getString("libDir").orEmpty(), d.getIntArray("cpus") ?: IntArray(0), d.getBoolean("pin"), d.getBoolean("gpu"), d.getBoolean("turbo").also { turbo = it },
             )
             if (h == 0L) return fail(NativeLlama.nativeLastError().ifBlank { "No se pudo cargar el modelo." })
             handle = h
@@ -93,6 +94,14 @@ class LlmService : Service() {
         var first = 0L; var last = 0L; var n = 0
         var clientAlive = true
 
+        // Turbo: el procesador no se duerme mientras genera (aunque se apague la pantalla) y este hilo
+        // tiene prioridad alta.
+        var wl: PowerManager.WakeLock? = null
+        if (turbo) try {
+            wl = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nemochat:turbo")
+            wl.acquire(10 * 60_000L)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        } catch (_: Throwable) {}
         val rc = try {
             NativeLlama.nativeGenerate(h, roles, contents, d.getInt("maxTokens"), d.getFloat("temp"),
                 d.getFloat("topP"), d.getInt("topK")) { bytes ->
@@ -103,7 +112,9 @@ class LlmService : Service() {
                 if (s.isNotEmpty() && !send(reply, LlmProto.R_TOKEN) { putInt("gid", gid); putString("t", s) }) clientAlive = false
                 clientAlive
             }
-        } catch (e: Throwable) { -1 }
+        } catch (e: Throwable) { -1 } finally {
+            try { wl?.takeIf { it.isHeld }?.release() } catch (_: Throwable) {}
+        }
 
         done(rc, if (rc == -1) NativeLlama.nativeLastError().ifBlank { "Error durante la generación." } else null,
             n, if (n > 1) last - first else 0L, if (n > 0) first - start else 0L)

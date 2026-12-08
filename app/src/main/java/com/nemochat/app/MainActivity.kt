@@ -47,6 +47,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
             var showSettings by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(settings.turbo) {
+                try { window.setSustainedPerformanceMode(settings.turbo) } catch (_: Throwable) {}
+            }
             var crash by remember { mutableStateOf((application as App).lastCrash()) }
             NemoTheme(settings.themeMode) {
                 crash?.let { log ->

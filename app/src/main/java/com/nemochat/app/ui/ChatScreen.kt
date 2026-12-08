@@ -92,6 +92,11 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                         }
                     },
                     actions = {
+                        val turbo by vm.settings.collectAsStateWithLifecycle()
+                        IconButton(onClick = { vm.updateSettings { it.copy(turbo = !it.turbo) } }) {
+                            Icon(Icons.Default.Bolt, "Modo Turbo",
+                                tint = if (turbo.turbo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         IconButton(onClick = vm::newChat, enabled = messages.isNotEmpty()) { Icon(Icons.Default.Add, "Nuevo chat") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Configuración") }
                     },

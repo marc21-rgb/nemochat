@@ -112,6 +112,16 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     }
                 }
 
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(checked = s.turbo, onCheckedChange = { v -> vm.updateSettings { it.copy(turbo = v) } })
+                    Column(Modifier.weight(1f)) {
+                        Text("Modo Turbo ⚡", style = MaterialTheme.typography.titleSmall)
+                        Text("Máxima prioridad, hilos en espera activa, rendimiento sostenido sin que el móvil baje la velocidad " +
+                            "y CPU despierta mientras responde. Gasta más batería y calienta más. También está en el rayo de la barra superior.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Text("Contexto máximo", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(2048, 4096, 8192, 16384).forEach { c ->

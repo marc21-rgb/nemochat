@@ -35,6 +35,8 @@ data class AppSettings(
     val threads: Int = 0,
     /** Aceleración por GPU (Vulkan), experimental. */
     val gpu: Boolean = false,
+    /** Modo Turbo: máxima prioridad y sin limitación térmica sostenida. */
+    val turbo: Boolean = false,
     val presetId: String = "general",
     val systemPrompt: String = SYSTEM_PRESETS[0].text,
     val modelUrl: String = DEFAULT_MODEL_URL,
@@ -61,6 +63,7 @@ class SettingsStore(context: Context) {
                 contextSize = sp.getInt("contextSize", d.contextSize),
                 threads = sp.getInt("threads", d.threads),
                 gpu = sp.getBoolean("gpu", d.gpu),
+                turbo = sp.getBoolean("turbo", d.turbo),
                 presetId = sp.getString("presetId", d.presetId) ?: d.presetId,
                 systemPrompt = sp.getString("systemPrompt", d.systemPrompt) ?: d.systemPrompt,
                 modelUrl = sp.getString("modelUrl", d.modelUrl) ?: d.modelUrl,
@@ -77,7 +80,7 @@ class SettingsStore(context: Context) {
         sp.edit()
             .putFloat("temperature", n.temperature).putFloat("topP", n.topP)
             .putInt("topK", n.topK).putInt("maxTokens", n.maxTokens)
-            .putInt("contextSize", n.contextSize).putInt("threads", n.threads).putBoolean("gpu", n.gpu).putString("presetId", n.presetId)
+            .putInt("contextSize", n.contextSize).putInt("threads", n.threads).putBoolean("gpu", n.gpu).putBoolean("turbo", n.turbo).putString("presetId", n.presetId)
             .putString("systemPrompt", n.systemPrompt).putString("modelUrl", n.modelUrl)
             .putString("activeModelPath", n.activeModelPath).putInt("themeMode", n.themeMode)
             .apply()

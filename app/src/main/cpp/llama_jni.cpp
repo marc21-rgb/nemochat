@@ -159,7 +159,7 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint n_ctx, jint n_threads,
-                                                 jstring jlib_dir, jintArray jcpus, jboolean pin, jboolean gpu) {
+                                                 jstring jlib_dir, jintArray jcpus, jboolean pin, jboolean gpu, jboolean turbo) {
     try {
         // Carga las variantes de CPU (.so) y elige la mejor para este procesador; después inicia llama.
         static std::once_flag once;
@@ -235,7 +235,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
             if (tp_new && tp_free) {
                 ggml_threadpool_params tp = ggml_threadpool_params_default(n_threads);
                 tp.prio = GGML_SCHED_PRIO_HIGH;
-                tp.poll = 50;                       // espera activa moderada entre tokens: menos latencia
+                tp.poll = turbo ? 100 : 50;                       // espera activa moderada entre tokens: menos latencia
                 if (pin && jcpus) {
                     jsize n = env->GetArrayLength(jcpus);
                     std::vector<jint> cpus(n);
