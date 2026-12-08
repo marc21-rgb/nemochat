@@ -138,8 +138,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val statsBefore = engine.lastStats.value
             try {
                 engine.generate(s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens))
-                    .collect { chunk -> sb.append(chunk); replace(botId, sb.toString(), false) }
-                if (sb.isEmpty()) replace(botId, "(El modelo no generó respuesta. Prueba a reformular el mensaje.)", true)
+                    .collect { chunk -> sb.append(chunk); replace(botId, cleanModelText(sb.toString()), false) }
+                if (cleanModelText(sb.toString()).isBlank()) replace(botId, "(El modelo no generó respuesta. Prueba a reformular el mensaje.)", true)
                 else {
                     autoRetries = 2   // generación correcta: el motor está sano
                     engine.lastStats.value?.takeIf { it !== statsBefore }?.let { st ->
@@ -147,7 +147,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: CancellationException) {
-                if (sb.isEmpty()) removeMsg(botId) // detenido antes del primer token
+                if (cleanModelText(sb.toString()).isBlank()) removeMsg(botId) // detenido antes del primer token
                 throw e
             } catch (e: EngineException) {
                 replace(botId, e.message ?: "Error de inferencia.", true)
@@ -164,6 +164,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() {
         engine.stop()
         genJob?.cancel()
+    }
+
+    /**
+     * Limpia la salida cruda del modelo: quita las marcas internas (<turn|>, <bos>…) y los bloques de
+     * «razonamiento» <|channel>…<channel|> (también mientras aún están abiertos, para que no se vean a medias).
+     */
+    private fun cleanModelText(raw: String): String {
+        var s = raw
+        while (true) {
+            val a = s.indexOf("<|channel>")
+            if (a < 0) break
+            val b = s.indexOf("<channel|>", a)
+            s = if (b < 0) s.substring(0, a) else s.removeRange(a, b + "<channel|>".length)
+        }
+        return s.replace("<turn|>", "").replace("<|turn>", "").replace("<bos>", "").replace("<eos>", "")
+            .replace("<pad>", "").trimStart()
     }
 
     private fun replace(id: Long, text: String, err: Boolean) {

@@ -1,1 +1,0 @@
-https://huggingface.co/luvette/Nemotron-3.5-Bolt-E4B-unlocked-GGUF/resolve/main/Nemotron-3.5-Bolt-E4B-unlocked-Q4_K_M.gguf

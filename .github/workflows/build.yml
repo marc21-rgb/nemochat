@@ -4,7 +4,6 @@ on:
   workflow_dispatch:        # botón "Run workflow"
   push:
     branches: [main, master]
-    paths-ignore: ['.github/inspect*', '.github/workflows/inspect.yml']
 
 permissions:
   contents: write           # necesario para publicar el APK en "Releases"

@@ -64,6 +64,32 @@ std::string jstr(JNIEnv *env, jstring s) {
     return r;
 }
 
+std::string trim_ws(const std::string &s) {
+    size_t a = 0, b = s.size();
+    while (a < b && isspace((unsigned char)s[a])) ++a;
+    while (b > a && isspace((unsigned char)s[b - 1])) --b;
+    return s.substr(a, b - a);
+}
+
+// Familia Gemma 4 (Nemotron 3.5 Bolt incluido): turnos <|turn>rol\n…<turn|>\n, razonamiento desactivado.
+// llama_chat_apply_template no entiende esta plantilla Jinja, así que se reproduce a mano
+// (equivale a renderizarla con enable_thinking=false y sin herramientas).
+std::string format_gemma4(const std::vector<llama_chat_message> &cm) {
+    std::string out = "<bos>";
+    size_t i = 0;
+    if (!cm.empty() && std::string(cm[0].role) == "system") {
+        out += "<|turn>system\n" + trim_ws(cm[0].content) + "<turn|>\n";
+        i = 1;
+    }
+    for (; i < cm.size(); ++i) {
+        std::string role = cm[i].role;
+        if (role == "assistant") role = "model";
+        out += "<|turn>" + role + "\n" + trim_ws(cm[i].content) + "<turn|>\n";
+    }
+    out += "<|turn>model\n";
+    return out;
+}
+
 // Formato de chat: plantilla del propio modelo; si no es reconocida, ChatML.
 std::string build_prompt(Engine *e, const Msgs &msgs, size_t first, bool keep_system) {
     std::vector<llama_chat_message> cm;
@@ -75,6 +101,7 @@ std::string build_prompt(Engine *e, const Msgs &msgs, size_t first, bool keep_sy
     }
 
     const char *tmpl = llama_model_chat_template(e->model, nullptr);
+    if (tmpl && strstr(tmpl, "<|turn>") && strstr(tmpl, "<turn|>")) return format_gemma4(cm);
     if (tmpl) {
         std::vector<char> buf(std::max<size_t>(4096, msgs.size() * 512));
         int32_t n = llama_chat_apply_template(tmpl, cm.data(), cm.size(), true, buf.data(), (int32_t)buf.size());
@@ -266,6 +293,8 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
             if (llama_vocab_is_eog(e->vocab, tok)) { rc = RC_EOS; break; }
 
             int n = llama_token_to_piece(e->vocab, tok, piece, sizeof(piece), 0, true);
+            // Fin de turno de la familia Gemma 4 (por si el vocabulario no lo marca como EOG)
+            if (n >= 7 && (memcmp(piece, "<turn|>", 7) == 0 || memcmp(piece, "<|turn>", 7) == 0)) { rc = RC_EOS; break; }
             if (n > 0) {
                 jbyteArray arr = env->NewByteArray(n);
                 env->SetByteArrayRegion(arr, 0, n, reinterpret_cast<const jbyte *>(piece));
