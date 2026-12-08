@@ -29,10 +29,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
+      # El servidor de GitHub ya trae el SDK de Android: solo añadimos lo que falta.
       - name: Instalar componentes de Android
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
