@@ -1,0 +1,68 @@
+name: Compilar APK
+
+on:
+  workflow_dispatch:        # botón "Run workflow"
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write           # necesario para publicar el APK en "Releases"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # Solo si subiste el proyecto como un único archivo NemoChat.zip
+      - name: Descomprimir proyecto (si hace falta)
+        run: |
+          if [ -f NemoChat.zip ]; then
+            unzip -q -o NemoChat.zip
+            rm NemoChat.zip
+          fi
+          ls
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar componentes de Android
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Compilar APK (debug)
+        run: gradle assembleDebug --stacktrace
+
+      # Versión optimizada: si falla no pasa nada, ya tienes la debug.
+      - name: Compilar APK (release)
+        continue-on-error: true
+        run: gradle assembleRelease --stacktrace
+
+      - name: Reunir APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/*.apk out/NemoChat-debug.apk
+          cp app/build/outputs/apk/release/*.apk out/NemoChat-release.apk 2>/dev/null || true
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NemoChat-apk
+          path: out/*.apk
+
+      # Publica los APK en la pestaña "Releases": se descargan directamente desde el móvil.
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" out/*.apk \
+            --title "NemoChat (compilación ${{ github.run_number }})" \
+            --notes "APK compilado automáticamente. Instala NemoChat-release.apk (o NemoChat-debug.apk si no aparece)."

@@ -1,0 +1,213 @@
+package com.nemochat.app.llm
+
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.*
+import com.nemochat.app.data.formatBytes
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+class EngineException(message: String) : Exception(message)
+
+sealed interface EngineState {
+    data object Unloaded : EngineState
+    data object Loading : EngineState
+    data class Ready(val modelName: String) : EngineState
+    /** [canAutoRetry]: el proceso del motor murió (p. ej. por memoria); se puede recargar solo. */
+    data class Error(val message: String, val canAutoRetry: Boolean = false) : EngineState
+}
+
+data class GenParams(val temperature: Float, val topP: Float, val topK: Int, val maxTokens: Int)
+
+/** Estadísticas de la última respuesta. */
+data class GenStats(val tokens: Int, val tokensPerSec: Float, val firstTokenMs: Long)
+
+/**
+ * Cliente del motor. Habla con [LlmService] (proceso :llm) por Messenger.
+ * Debe usarse desde el hilo principal (viewModelScope lo cumple).
+ * Si el proceso del motor muere, el estado pasa a Error con un mensaje claro y la
+ * interfaz sigue funcionando.
+ */
+class LlmEngine(context: Context) {
+    private val ctx = context.applicationContext
+    private val _state = MutableStateFlow<EngineState>(EngineState.Unloaded)
+    val state: StateFlow<EngineState> = _state.asStateFlow()
+
+    private val _stats = MutableStateFlow<GenStats?>(null)
+    /** Estadísticas de la última generación terminada con éxito. */
+    val lastStats: StateFlow<GenStats?> = _stats.asStateFlow()
+
+    @Volatile private var service: Messenger? = null
+    private var bindWaiter: CompletableDeferred<Messenger>? = null
+    private var loadWaiter: CompletableDeferred<Bundle>? = null
+    private var active: ProducerScope<String>? = null
+    private var gid = 0
+    private var loadId = 0
+    private val mutex = Mutex()
+
+    private val replies = Messenger(Handler(Looper.getMainLooper()) { msg -> onReply(msg); true })
+
+    private val conn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val m = Messenger(binder); service = m; bindWaiter?.complete(m)
+        }
+        override fun onServiceDisconnected(name: ComponentName) = died()
+        override fun onBindingDied(name: ComponentName) = died()
+        override fun onNullBinding(name: ComponentName) {
+            bindWaiter?.completeExceptionally(EngineException("No se pudo iniciar el motor de IA."))
+            bindWaiter = null
+        }
+    }
+
+    // ------------------------------------------------------------------ API pública
+
+    suspend fun load(file: File, nCtx: Int, threads: Int) = mutex.withLock {
+        _state.value = EngineState.Loading
+        try {
+            checkMemory(file, nCtx)?.let { throw EngineException(it) }
+            val m = ensureBound()
+            val rid = ++loadId
+            val waiter = CompletableDeferred<Bundle>().also { loadWaiter = it }
+            m.send(Message.obtain(null, LlmProto.MSG_LOAD).also {
+                it.replyTo = replies
+                it.data = Bundle().apply {
+                    putString("path", file.absolutePath); putInt("nCtx", nCtx)
+                    putInt("threads", if (threads > 0) threads else autoThreads()); putInt("rid", rid)
+                }
+            })
+            val r = waiter.await()
+            if (r.getBoolean("ok")) _state.value = EngineState.Ready(file.name)
+            else throw EngineException(r.getString("error") ?: "No se pudo cargar el modelo.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: EngineException) {
+            _state.value = EngineState.Error(e.message ?: "Error al cargar el modelo.")
+        } catch (e: Exception) {
+            _state.value = EngineState.Error("Error inesperado al cargar el modelo: ${e.javaClass.simpleName}")
+        }
+    }
+
+    fun unload() {
+        service?.let { try { it.send(Message.obtain(null, LlmProto.MSG_UNLOAD)) } catch (_: Exception) {} }
+        _state.value = EngineState.Unloaded
+    }
+
+    /** Pide parar la generación en curso. */
+    fun stop() {
+        service?.let { try { it.send(Message.obtain(null, LlmProto.MSG_STOP)) } catch (_: Exception) {} }
+    }
+
+    /**
+     * Genera una respuesta. Emite fragmentos de texto ya decodificados.
+     * Cancelar el Flow detiene la generación.
+     * @param turns pares (rol, texto) con rol "user" o "assistant", en orden cronológico.
+     */
+    fun generate(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = callbackFlow {
+        val m = service
+        if (m == null || _state.value !is EngineState.Ready) throw EngineException("El modelo no está cargado todavía.")
+        val all = buildList { if (system.isNotBlank()) add("system" to system); addAll(turns) }
+        val id = ++gid
+        active = this
+        try {
+            m.send(Message.obtain(null, LlmProto.MSG_GENERATE).also {
+                it.replyTo = replies
+                it.data = Bundle().apply {
+                    putInt("gid", id)
+                    putStringArray("roles", all.map { t -> t.first }.toTypedArray())
+                    putStringArray("contents", all.map { t -> t.second }.toTypedArray())
+                    putInt("maxTokens", p.maxTokens); putFloat("temp", p.temperature)
+                    putFloat("topP", p.topP); putInt("topK", p.topK)
+                }
+            })
+        } catch (e: Exception) {
+            active = null
+            throw EngineException(DIED_MESSAGE)
+        }
+        awaitClose { if (active === this) { active = null; stop() } }
+    }.buffer(Channel.UNLIMITED)
+
+    // ------------------------------------------------------------------ interno
+
+    private suspend fun ensureBound(): Messenger {
+        service?.let { return it }
+        val waiter = bindWaiter ?: CompletableDeferred<Messenger>().also {
+            bindWaiter = it
+            val ok = try { ctx.bindService(Intent(ctx, LlmService::class.java), conn, Context.BIND_AUTO_CREATE) } catch (e: Exception) { false }
+            if (!ok) { bindWaiter = null; throw EngineException("No se pudo iniciar el motor de IA.") }
+        }
+        try {
+            return withTimeout(15_000) { waiter.await() }
+        } catch (e: TimeoutCancellationException) {
+            bindWaiter = null
+            throw EngineException("El motor de IA no responde. Reinicia la aplicación.")
+        } finally {
+            if (waiter.isCompleted) bindWaiter = null
+        }
+    }
+
+    private fun onReply(msg: Message) {
+        val d = msg.data ?: return
+        when (msg.what) {
+            LlmProto.R_LOADED -> if (d.getInt("rid") == loadId) loadWaiter?.complete(d)
+            LlmProto.R_TOKEN -> if (d.getInt("gid") == gid) active?.trySend(d.getString("t").orEmpty())
+            LlmProto.R_DONE -> if (d.getInt("gid") == gid) {
+                val a = active ?: return
+                active = null
+                val tokens = d.getInt("tokens"); val ms = d.getLong("genMs")
+                if (tokens > 1 && ms > 0) _stats.value = GenStats(tokens, (tokens - 1) * 1000f / ms, d.getLong("ttftMs"))
+                when (d.getInt("rc")) {
+                    -2 -> a.close(EngineException("Tu mensaje es demasiado largo para el contexto actual. Acórtalo o aumenta el «Contexto máximo» en Configuración."))
+                    -1 -> a.close(EngineException(d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."))
+                    else -> a.close() // 0 fin, 1 detenido, 2 máx. tokens, 3 contexto lleno: se entrega lo generado
+                }
+            }
+        }
+    }
+
+    /** El proceso del motor murió (fallo nativo o Android lo mató por memoria). */
+    private fun died() {
+        val st = _state.value
+        service = null
+        try { ctx.unbindService(conn) } catch (_: Exception) {}
+        val e = EngineException(DIED_MESSAGE)
+        bindWaiter?.completeExceptionally(e); bindWaiter = null
+        loadWaiter?.completeExceptionally(e); loadWaiter = null
+        active?.close(e); active = null
+        if (st is EngineState.Ready || st is EngineState.Loading) {
+            _state.value = EngineState.Error(DIED_MESSAGE, canAutoRetry = st is EngineState.Ready)
+        }
+    }
+
+    private fun autoThreads() = (Runtime.getRuntime().availableProcessors() * 0.6).toInt().coerceIn(2, 6)
+
+    /** Estima si hay RAM suficiente. Devuelve un mensaje de error o null si todo bien. */
+    private fun checkMemory(file: File, nCtx: Int): String? {
+        val am = ctx.getSystemService(ActivityManager::class.java)
+        val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        // Con mmap los pesos son paginables, por eso 0.8 y no 1.0; la KV-cache ≈ 128 KB/token.
+        val need = (file.length() * 0.8).toLong() + nCtx * 128L * 1024
+        if (mi.availMem >= need) return null
+        return "No hay RAM suficiente para cargar el modelo: se necesitan unos ${formatBytes(need)} " +
+                "y hay ${formatBytes(mi.availMem)} libres (de ${formatBytes(mi.totalMem)}).\n\n" +
+                "Recomendaciones:\n" +
+                "• Cierra otras aplicaciones y vuelve a intentarlo.\n" +
+                "• Reduce el «Contexto máximo» en Configuración (p. ej. 2048).\n" +
+                "• Usa una cuantización más pequeña (Q4_K_S o Q3_K_M) del mismo modelo.\n" +
+                "• Reinicia el teléfono para liberar memoria."
+    }
+
+    private companion object {
+        const val DIED_MESSAGE = "El motor de IA se cerró inesperadamente, casi siempre por falta de memoria. " +
+                "Tu conversación está a salvo. Cierra otras aplicaciones, reduce el «Contexto máximo» " +
+                "o usa una cuantización más pequeña, y pulsa «Reintentar»."
+    }
+}

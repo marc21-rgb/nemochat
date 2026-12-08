@@ -1,0 +1,107 @@
+package com.nemochat.app.llm
+
+import android.app.Service
+import android.content.Intent
+import android.os.*
+import java.util.concurrent.Executors
+
+/**
+ * Motor de inferencia en un PROCESO APARTE (android:process=":llm").
+ *
+ * Por qué: llama.cpp es código nativo. Si falla (SIGSEGV) o Android mata el proceso por falta de
+ * memoria al cargar ~4 GB, solo muere este proceso; la interfaz sigue viva, muestra un aviso y
+ * recarga el modelo. Con todo en un único proceso la app se cerraría entera.
+ *
+ * Todo el trabajo nativo ocurre en UN hilo (worker); el hilo del Handler solo recibe mensajes y
+ * atiende STOP de inmediato (nativeStop es seguro desde cualquier hilo).
+ */
+class LlmService : Service() {
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(null, r, "llm-worker", 16L * 1024 * 1024) }
+    private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg -> onMessage(msg); true })
+
+    @Volatile private var handle = 0L
+
+    override fun onBind(intent: Intent?): IBinder = messenger.binder
+
+    override fun onDestroy() {
+        worker.execute { free() }
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun onMessage(msg: Message) {
+        val reply = msg.replyTo
+        val data = Bundle(msg.data)
+        when (msg.what) {
+            LlmProto.MSG_LOAD -> worker.execute { doLoad(data, reply) }
+            LlmProto.MSG_GENERATE -> worker.execute { doGenerate(data, reply) }
+            LlmProto.MSG_STOP -> handle.takeIf { it != 0L }?.let { NativeLlama.nativeStop(it) }
+            LlmProto.MSG_UNLOAD -> worker.execute { free() }
+        }
+    }
+
+    private fun send(to: Messenger?, what: Int, fill: Bundle.() -> Unit): Boolean = try {
+        to?.send(Message.obtain(null, what).also { it.data = Bundle().apply(fill) })
+        to != null
+    } catch (e: Exception) { false } // el cliente murió o se desconectó
+
+    private fun free() {
+        val h = handle
+        handle = 0L
+        if (h != 0L) try { NativeLlama.nativeFree(h) } catch (_: Throwable) {}
+    }
+
+    // ------------------------------------------------------------------ carga
+
+    private fun doLoad(d: Bundle, reply: Messenger?) {
+        val rid = d.getInt("rid")
+        fun fail(text: String) { send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", false); putString("error", text) } }
+        try {
+            free()
+            if (!NativeLlama.ensureLoaded()) {
+                return fail("No se pudo cargar el motor de IA nativo (${NativeLlama.loadError ?: "desconocido"}). ¿Tu dispositivo es ARM de 64 bits?")
+            }
+            val h = NativeLlama.nativeLoad(d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"))
+            if (h == 0L) return fail(NativeLlama.nativeLastError().ifBlank { "No se pudo cargar el modelo." })
+            handle = h
+            send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", true) }
+        } catch (e: Throwable) {
+            fail("Error inesperado al cargar el modelo: ${e.javaClass.simpleName}")
+        }
+    }
+
+    // ------------------------------------------------------------------ generación
+
+    private fun doGenerate(d: Bundle, reply: Messenger?) {
+        val gid = d.getInt("gid")
+        val h = handle
+        fun done(rc: Int, error: String? = null, tokens: Int = 0, genMs: Long = 0, ttft: Long = 0) =
+            send(reply, LlmProto.R_DONE) {
+                putInt("gid", gid); putInt("rc", rc); putString("error", error)
+                putInt("tokens", tokens); putLong("genMs", genMs); putLong("ttftMs", ttft)
+            }
+        if (h == 0L) { done(-1, "El modelo no está cargado."); return }
+
+        val roles = d.getStringArray("roles") ?: emptyArray()
+        val contents = d.getStringArray("contents") ?: emptyArray()
+        val dec = Utf8StreamDecoder()
+        val start = SystemClock.elapsedRealtime()
+        var first = 0L; var last = 0L; var n = 0
+        var clientAlive = true
+
+        val rc = try {
+            NativeLlama.nativeGenerate(h, roles, contents, d.getInt("maxTokens"), d.getFloat("temp"),
+                d.getFloat("topP"), d.getInt("topK")) { bytes ->
+                val now = SystemClock.elapsedRealtime()
+                if (n == 0) first = now
+                last = now; n++
+                val s = dec.push(bytes)
+                if (s.isNotEmpty() && !send(reply, LlmProto.R_TOKEN) { putInt("gid", gid); putString("t", s) }) clientAlive = false
+                clientAlive
+            }
+        } catch (e: Throwable) { -1 }
+
+        done(rc, if (rc == -1) NativeLlama.nativeLastError().ifBlank { "Error durante la generación." } else null,
+            n, if (n > 1) last - first else 0L, if (n > 0) first - start else 0L)
+    }
+}
