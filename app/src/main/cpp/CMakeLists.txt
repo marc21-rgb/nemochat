@@ -48,6 +48,13 @@ if(NEMO_GPU)
             FetchContent_Populate(vk_headers)
         endif()
         include_directories(BEFORE "${vk_headers_SOURCE_DIR}/include")
+        FetchContent_Declare(spv_headers GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+            GIT_TAG main GIT_SHALLOW TRUE)
+        FetchContent_GetProperties(spv_headers)
+        if(NOT spv_headers_POPULATED)
+            FetchContent_Populate(spv_headers)
+        endif()
+        include_directories(BEFORE "${spv_headers_SOURCE_DIR}/include")
         # Al compilar para Android CMake solo busca paquetes en el NDK; dejamos que mire también en el sistema.
         set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
         foreach(_d /usr/share/cmake/SPIRV-Headers /usr/lib/cmake/SPIRV-Headers /usr/share/cmake/spirv-headers)
