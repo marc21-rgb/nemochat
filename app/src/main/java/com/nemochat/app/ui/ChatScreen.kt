@@ -199,7 +199,7 @@ private fun StatusLine(status: UiStatus) {
         }
         is UiStatus.Importing -> "Importando…" to MaterialTheme.colorScheme.tertiary
         is UiStatus.Loading -> "Cargando modelo…" to MaterialTheme.colorScheme.tertiary
-        is UiStatus.Ready -> "Listo" to MaterialTheme.colorScheme.primary
+        is UiStatus.Ready -> (if (status.asleep) "En reposo (RAM libre)" else "Listo") to MaterialTheme.colorScheme.primary
         is UiStatus.Error -> "Error" to MaterialTheme.colorScheme.error
     }
     Row(verticalAlignment = Alignment.CenterVertically) {

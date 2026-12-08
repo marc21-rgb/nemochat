@@ -22,6 +22,8 @@ sealed interface EngineState {
     data object Unloaded : EngineState
     data object Loading : EngineState
     data class Ready(val modelName: String) : EngineState
+    /** Modelo descargado de la RAM por inactividad; se vuelve a cargar solo al escribir. */
+    data class Sleeping(val modelName: String) : EngineState
     /** [canAutoRetry]: el proceso del motor murió (p. ej. por memoria); se puede recargar solo. */
     data class Error(val message: String, val canAutoRetry: Boolean = false) : EngineState
 }
@@ -80,7 +82,42 @@ class LlmEngine(context: Context) {
     val gpuCrashed: StateFlow<Boolean> = _gpuCrashed.asStateFlow()
     fun ackGpuCrash() { _gpuCrashed.value = false }
 
+    private data class LoadArgs(val file: File, val nCtx: Int, val threads: Int, val gpu: Boolean)
+    @Volatile private var lastArgs: LoadArgs? = null
+    @Volatile private var lastActivity = System.currentTimeMillis()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        // Ahorro de RAM: sin uso durante un rato, el modelo se descarga (la conversación no se toca).
+        scope.launch {
+            while (true) {
+                delay(20_000)
+                val st = _state.value
+                if (st is EngineState.Ready && active == null && !mutex.isLocked &&
+                    System.currentTimeMillis() - lastActivity > IDLE_MS) sleep(st.modelName)
+            }
+        }
+    }
+
+    private suspend fun sleep(name: String) = mutex.withLock {
+        if (_state.value !is EngineState.Ready || active != null) return@withLock
+        service?.let { try { it.send(Message.obtain(null, LlmProto.MSG_UNLOAD)) } catch (_: Exception) {} }
+        _state.value = EngineState.Sleeping(name)
+    }
+
+    /** Si el modelo está dormido, lo carga de nuevo (lanza EngineException si no se puede). */
+    private suspend fun wake() {
+        lastActivity = System.currentTimeMillis()
+        if (_state.value !is EngineState.Sleeping) return
+        val a = lastArgs ?: throw EngineException("No se pudo reactivar el modelo. Pulsa «Reintentar».")
+        load(a.file, a.nCtx, a.threads, a.gpu)
+        val st = _state.value
+        if (st is EngineState.Error) throw EngineException(st.message)
+    }
+
     suspend fun load(file: File, nCtx: Int, threads: Int, gpuWanted: Boolean = false) = mutex.withLock {
+        lastActivity = System.currentTimeMillis()
+        lastArgs = LoadArgs(file, nCtx, threads, gpuWanted)
         var gpu = gpuWanted
         // Si la carga anterior con GPU no terminó (el proceso murió), se desactiva para no entrar en bucle.
         if (gpu && guard.getBoolean("pending", false)) {
@@ -131,6 +168,7 @@ class LlmEngine(context: Context) {
     }
 
     fun unload() {
+        lastArgs = null
         service?.let { try { it.send(Message.obtain(null, LlmProto.MSG_UNLOAD)) } catch (_: Exception) {} }
         _state.value = EngineState.Unloaded
     }
@@ -145,7 +183,13 @@ class LlmEngine(context: Context) {
      * Cancelar el Flow detiene la generación.
      * @param turns pares (rol, texto) con rol "user" o "assistant", en orden cronológico.
      */
-    fun generate(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = callbackFlow {
+    fun generate(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = flow {
+        wake()
+        emitAll(generateNow(system, turns, p))
+        lastActivity = System.currentTimeMillis()
+    }
+
+    private fun generateNow(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = callbackFlow {
         val m = service
         if (m == null || _state.value !is EngineState.Ready) throw EngineException("El modelo no está cargado todavía.")
         val all = buildList { if (system.isNotBlank()) add("system" to system); addAll(turns) }
@@ -255,6 +299,7 @@ class LlmEngine(context: Context) {
     }
 
     private companion object {
+        const val IDLE_MS = 3 * 60_000L
         const val DIED_MESSAGE = "El motor de IA se cerró inesperadamente, casi siempre por falta de memoria. " +
                 "Tu conversación está a salvo. Cierra otras aplicaciones, reduce el «Contexto máximo» " +
                 "o usa una cuantización más pequeña, y pulsa «Reintentar»."

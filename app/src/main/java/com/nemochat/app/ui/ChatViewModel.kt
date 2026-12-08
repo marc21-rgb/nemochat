@@ -25,7 +25,7 @@ sealed interface UiStatus {
     data class Downloading(val s: DownloadState.Downloading) : UiStatus
     data class Importing(val s: DownloadState.Importing) : UiStatus
     data object Loading : UiStatus
-    data class Ready(val name: String) : UiStatus
+    data class Ready(val name: String, val asleep: Boolean = false) : UiStatus
     data class Error(val message: String, val fromDownload: Boolean) : UiStatus
 }
 
@@ -61,6 +61,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             f == null -> if (d is DownloadState.Failed) UiStatus.Error(d.message, true) else UiStatus.NotInstalled
             e is EngineState.Loading -> UiStatus.Loading
             e is EngineState.Ready -> UiStatus.Ready(e.modelName)
+            e is EngineState.Sleeping -> UiStatus.Ready(e.modelName, asleep = true)
             e is EngineState.Error -> UiStatus.Error(e.message, false)
             else -> UiStatus.Loading // instalado pero aún sin cargar
         }
