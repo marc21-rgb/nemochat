@@ -253,6 +253,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun renameChat(id: Long, title: String) {
+        viewModelScope.launch {
+            if (id == _activeId.value) persist()
+            store.rename(id, title)
+            _conversations.value = store.list()
+        }
+    }
+
     fun deleteChat(id: Long) {
         viewModelScope.launch {
             val wasActive = id == _activeId.value

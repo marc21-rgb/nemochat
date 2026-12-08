@@ -43,6 +43,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
     val activeId by vm.activeId.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
     var toDelete by remember { mutableStateOf<Conversation?>(null) }
+    var toRename by remember { mutableStateOf<Conversation?>(null) }
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -74,6 +75,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                 onNew = { vm.newChat(); scope.launch { drawerState.close() } },
                 onOpen = { vm.openChat(it); scope.launch { drawerState.close() } },
                 onDelete = { toDelete = it },
+                onRename = { toRename = it },
                 onSettings = { scope.launch { drawerState.close() }; onOpenSettings() },
             )
         },
@@ -151,6 +153,17 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
         }
     }
 
+    toRename?.let { c ->
+        var name by remember(c.id) { mutableStateOf(c.title) }
+        AlertDialog(
+            onDismissRequest = { toRename = null },
+            title = { Text("Renombrar conversación") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { vm.renameChat(c.id, name); toRename = null }) { Text("Guardar") } },
+            dismissButton = { TextButton(onClick = { toRename = null }) { Text("Cancelar") } },
+        )
+    }
+
     toDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
@@ -165,21 +178,33 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
 @Composable
 private fun ChatDrawer(
     list: List<Conversation>, activeId: Long,
-    onNew: () -> Unit, onOpen: (Long) -> Unit, onDelete: (Conversation) -> Unit, onSettings: () -> Unit,
+    onNew: () -> Unit, onOpen: (Long) -> Unit, onDelete: (Conversation) -> Unit, onRename: (Conversation) -> Unit, onSettings: () -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Text("Conversaciones", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 12.dp))
         FilledTonalButton(onClick = onNew, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Nuevo chat")
         }
-        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true,
+            placeholder = { Text("Buscar chats") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
+        )
         LazyColumn(Modifier.weight(1f)) {
-            items(list, key = { it.id }) { c ->
+            items(list.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }, key = { it.id }) { c ->
                 NavigationDrawerItem(
                     label = { Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = c.id == activeId,
                     onClick = { onOpen(c.id) },
-                    badge = { IconButton(onClick = { onDelete(c) }) { Icon(Icons.Default.DeleteOutline, "Borrar conversación") } },
+                    badge = {
+                        Row {
+                            IconButton(onClick = { onRename(c) }) { Icon(Icons.Default.Edit, "Renombrar conversación") }
+                            IconButton(onClick = { onDelete(c) }) { Icon(Icons.Default.DeleteOutline, "Borrar conversación") }
+                        }
+                    },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }

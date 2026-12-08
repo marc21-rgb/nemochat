@@ -64,8 +64,17 @@ class HistoryStore(context: Context) {
         return c
     }
 
+    /** Título personalizado (se conserva aunque cambie el primer mensaje). Vacío = volver al automático. */
+    @Synchronized
+    fun rename(id: Long, title: String) {
+        val t = title.trim().take(60)
+        if (t.isEmpty()) prefs.edit().remove("title_$id").apply() else prefs.edit().putString("title_$id", t).apply()
+        save(id, load(id))
+    }
+
     @Synchronized
     fun delete(id: Long) {
+        prefs.edit().remove("title_$id").apply()
         chatFile(id).delete()
         writeIndex(readIndex().filterNot { it.id == id })
     }
@@ -96,7 +105,7 @@ class HistoryStore(context: Context) {
             }
             atomicWrite(chatFile(id), arr.toString())
 
-            val title = list.firstOrNull { it.role == "user" }?.text
+            val title = prefs.getString("title_$id", null) ?: list.firstOrNull { it.role == "user" }?.text
                 ?.lines()?.firstOrNull { it.isNotBlank() }?.trim()?.take(40) ?: DEFAULT_TITLE
             val now = System.currentTimeMillis()
             writeIndex(readIndex().map { if (it.id == id) it.copy(title = title, updated = if (list.isEmpty()) it.updated else now) else it })
