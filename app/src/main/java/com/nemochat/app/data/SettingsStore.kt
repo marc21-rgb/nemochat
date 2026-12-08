@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Repositorio de Hugging Face del modelo por defecto. */
-const val DEFAULT_MODEL_URL = "https://huggingface.co/monamoe/Nemotron-3.5-Bolt-E4B-Abliterated"
+const val DEFAULT_MODEL_URL = "https://huggingface.co/luvette/Nemotron-3.5-Bolt-E4B-unlocked-GGUF/resolve/main/Nemotron-3.5-Bolt-E4B-unlocked-Q4_K_M.gguf"
 
 data class SystemPreset(val id: String, val name: String, val text: String)
 
