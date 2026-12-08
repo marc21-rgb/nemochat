@@ -244,7 +244,15 @@ class LlmEngine(context: Context) {
                 if (tokens > 1 && ms > 0) _stats.value = GenStats(tokens, (tokens - 1) * 1000f / ms, d.getLong("ttftMs"))
                 when (d.getInt("rc")) {
                     -2 -> a.close(EngineException("Tu mensaje es demasiado largo para el contexto actual. Acórtalo o aumenta el «Contexto máximo» en Configuración."))
-                    -1 -> a.close(EngineException(d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."))
+                    -1 -> {
+                        val err = d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."
+                        if (lastArgs?.gpu == true && (err.contains("vk::") || err.contains("Vulkan", true))) {
+                            // La GPU de este móvil no puede ejecutar el modelo: se apaga la opción y se recarga con la CPU.
+                            _gpuCrashed.value = true
+                            a.close(EngineException("La GPU de tu móvil no es compatible con este modelo ($err). " +
+                                "He desactivado la aceleración por GPU y recargo con la CPU; pulsa «Regenerar»."))
+                        } else a.close(EngineException(err))
+                    }
                     else -> a.close() // 0 fin, 1 detenido, 2 máx. tokens, 3 contexto lleno: se entrega lo generado
                 }
             }
