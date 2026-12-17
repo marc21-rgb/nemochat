@@ -122,6 +122,12 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                         }
                     },
                     actions = {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        IconButton(enabled = messages.isNotEmpty(), onClick = {
+                            val text = messages.filter { !it.isError }.joinToString("\n\n") { (if (it.role == "user") "Yo: " else "NemoChat: ") + it.text }
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, text) }
+                            try { ctx.startActivity(android.content.Intent.createChooser(send, "Compartir conversación")) } catch (_: Exception) {}
+                        }) { Icon(Icons.Default.Share, "Compartir conversación") }
                         IconButton(onClick = vm::newChat, enabled = messages.isNotEmpty()) { Icon(Icons.Default.Add, "Nuevo chat") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Configuración") }
                     },
@@ -154,7 +160,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                                 items(messages, key = { it.id }) { m ->
                                     val isLast = m == messages.last()
                                     Column {
-                                        Bubble(m, typing = generating && isLast && m.role == "assistant" && m.text.isEmpty())
+                                        Bubble(m, typing = generating && isLast && m.role == "assistant" && m.text.isEmpty(), loadingModel = status is UiStatus.Loading)
                                         val canRegen = isLast && !generating && status is UiStatus.Ready
                                         val showFooter = m.role == "assistant" && !m.isError && m.text.isNotEmpty() && !(generating && isLast)
                                         if (showFooter || canRegen) {
@@ -400,7 +406,7 @@ private fun EmptyChat(ready: Boolean, onPick: (String) -> Unit, modifier: Modifi
 // --------------------------------------------------------------------------- burbujas
 
 @Composable
-private fun Bubble(m: ChatMessage, typing: Boolean) {
+private fun Bubble(m: ChatMessage, typing: Boolean, loadingModel: Boolean = false) {
     val isUser = m.role == "user"
     when {
         isUser -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -417,7 +423,11 @@ private fun Bubble(m: ChatMessage, typing: Boolean) {
         }
         // Respuesta del modelo: sin burbuja, a todo el ancho, como en ChatGPT
         else -> Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-            if (typing) TypingDots() else SelectionContainer { MarkdownText(m.text) }
+            if (typing && loadingModel) Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Cargando el modelo en memoria…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (typing) TypingDots() else SelectionContainer { MarkdownText(m.text) }
         }
     }
 }
