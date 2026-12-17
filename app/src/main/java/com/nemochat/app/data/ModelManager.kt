@@ -68,6 +68,34 @@ class ModelManager(
     val modelsDir: File
         get() = (context.getExternalFilesDir("models") ?: File(context.filesDir, "models")).also { it.mkdirs() }
 
+    private fun listModels(): List<File> =
+        (modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".gguf", true) && f.length() > 0 }?.toList() ?: emptyList())
+            .sortedBy { it.name }
+
+    private val _models = MutableStateFlow(listModels())
+    /** Todos los modelos descargados (se pueden alternar sin volver a descargar). */
+    val models: StateFlow<List<File>> = _models.asStateFlow()
+
+    /** Cambia el modelo activo entre los ya descargados. Cada modelo conserva sus propios ajustes. */
+    fun setActive(f: File) {
+        if (!f.isFile) { _models.value = listModels(); return }
+        settings.switchProfile(f.name)
+        settings.update { it.copy(activeModelPath = f.absolutePath) }
+        _installed.value = f
+    }
+
+    /** Borra un modelo concreto. Si era el activo, pasa a otro si queda alguno. */
+    fun deleteModel(f: File) {
+        val wasActive = _installed.value?.absolutePath == f.absolutePath
+        f.delete()
+        _models.value = listModels()
+        if (wasActive) {
+            val next = _models.value.firstOrNull()
+            if (next != null) setActive(next)
+            else { settings.update { it.copy(activeModelPath = null) }; _installed.value = null }
+        }
+    }
+
     private fun findInstalled(): File? =
         settings.value.activeModelPath?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
 
@@ -93,9 +121,7 @@ class ModelManager(
     fun clearError() { if (_download.value is DownloadState.Failed) _download.value = DownloadState.Idle }
 
     fun deleteInstalled() {
-        _installed.value?.delete()
-        settings.update { it.copy(activeModelPath = null) }
-        _installed.value = null
+        _installed.value?.let { deleteModel(it) }
     }
 
     /** Borra descargas parciales y caché. Devuelve los bytes liberados. */
@@ -133,12 +159,12 @@ class ModelManager(
     }
 
     private fun finish(dest: File) {
-        val old = _installed.value
+        // Se conservan los modelos anteriores para poder alternar entre ellos sin volver a descargar.
+        settings.switchProfile(dest.name)
         settings.update { it.copy(activeModelPath = dest.absolutePath) }
         _installed.value = dest
+        _models.value = listModels()
         _download.value = DownloadState.Idle
-        // Libera espacio: borra el modelo anterior si era otro archivo de nuestra carpeta.
-        if (old != null && old.absolutePath != dest.absolutePath && old.parentFile == modelsDir) old.delete()
     }
 
     // ------------------------------------------------------------------ resolución HF

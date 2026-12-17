@@ -33,7 +33,7 @@ class App : Application() {
         settings = SettingsStore(this)
         history = HistoryStore(this)
         models = ModelManager(this, settings, appScope)
-        engine = LlmEngine(this)
+        engine = LlmEngine(this) { settings.value.idleMinutes * 60_000L }
     }
 
     private val crashFile get() = File(filesDir, "crash.log")

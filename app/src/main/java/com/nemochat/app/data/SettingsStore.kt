@@ -32,6 +32,10 @@ data class AppSettings(
     val topP: Float = 0.9f,
     val topK: Int = 40,
     val maxTokens: Int = 512,
+    /** Penalización por repetir palabras (1,0 = desactivada). */
+    val repeatPenalty: Float = 1.0f,
+    /** Minutos sin uso tras los que el modelo sale de la RAM (0 = nunca). */
+    val idleMinutes: Int = 30,
     val contextSize: Int = 4096,
     /** Hilos de CPU para la inferencia; 0 = automático. */
     val threads: Int = 0,
@@ -52,6 +56,13 @@ class SettingsStore(context: Context) {
     val flow: StateFlow<AppSettings> = _flow.asStateFlow()
     val value: AppSettings get() = _flow.value
 
+    init {
+        // Si ya había un modelo activo antes de existir los ajustes por modelo, sus valores actuales son suyos.
+        if (sp.getString("profileOwner", null) == null) {
+            sp.getString("activeModelPath", null)?.let { sp.edit().putString("profileOwner", java.io.File(it).name).apply() }
+        }
+    }
+
     private fun read(): AppSettings {
         val d = AppSettings()
         return try {
@@ -60,6 +71,8 @@ class SettingsStore(context: Context) {
                 topP = sp.getFloat("topP", d.topP),
                 topK = sp.getInt("topK", d.topK),
                 maxTokens = sp.getInt("maxTokens", d.maxTokens),
+                repeatPenalty = sp.getFloat("repeatPenalty", d.repeatPenalty),
+                idleMinutes = sp.getInt("idleMinutes", d.idleMinutes),
                 contextSize = sp.getInt("contextSize", d.contextSize),
                 threads = sp.getInt("threads", d.threads),
                 tuneEpoch = sp.getInt("tuneEpoch", d.tuneEpoch),
@@ -79,9 +92,55 @@ class SettingsStore(context: Context) {
         sp.edit()
             .putFloat("temperature", n.temperature).putFloat("topP", n.topP)
             .putInt("topK", n.topK).putInt("maxTokens", n.maxTokens)
+            .putFloat("repeatPenalty", n.repeatPenalty).putInt("idleMinutes", n.idleMinutes)
             .putInt("contextSize", n.contextSize).putInt("threads", n.threads).putInt("tuneEpoch", n.tuneEpoch).putString("presetId", n.presetId)
             .putString("systemPrompt", n.systemPrompt).putString("modelUrl", n.modelUrl)
             .putString("activeModelPath", n.activeModelPath).putInt("themeMode", n.themeMode)
             .apply()
+    }
+
+    // ------------------------------------------------------------------ ajustes por modelo
+    // Cada modelo recuerda sus propios ajustes de generación (temperatura, top-p, top-k, penalización, máx. tokens).
+    // Los valores "vivos" siguen siendo los de AppSettings; al cambiar de modelo se guardan y se cargan los del nuevo.
+
+    /** Valores recomendados según la familia del modelo (por su nombre de archivo). */
+    fun defaultsFor(modelName: String): AppSettings {
+        val d = AppSettings()
+        return if (modelName.contains("LFM", ignoreCase = true))
+            // Recomendación del fabricante (Liquid AI): temp 0,2 · top-k 80 · penalización 1,05; razona antes de responder.
+            d.copy(temperature = 0.2f, topP = 1.0f, topK = 80, repeatPenalty = 1.05f, maxTokens = 1536)
+        else d
+    }
+
+    @Synchronized
+    fun switchProfile(newName: String) {
+        val old = sp.getString("profileOwner", null)
+        if (old == newName) return
+        val cur = _flow.value
+        val e = sp.edit()
+        if (old != null) {
+            e.putFloat("p_${old}_temperature", cur.temperature).putFloat("p_${old}_topP", cur.topP)
+                .putInt("p_${old}_topK", cur.topK).putInt("p_${old}_maxTokens", cur.maxTokens)
+                .putFloat("p_${old}_repeat", cur.repeatPenalty)
+        }
+        e.putString("profileOwner", newName).apply()
+        if (old == null) return                       // primera vez: los valores actuales pasan a ser de este modelo
+        val d = defaultsFor(newName)
+        update {
+            it.copy(
+                temperature = sp.getFloat("p_${newName}_temperature", d.temperature),
+                topP = sp.getFloat("p_${newName}_topP", d.topP),
+                topK = sp.getInt("p_${newName}_topK", d.topK),
+                maxTokens = sp.getInt("p_${newName}_maxTokens", d.maxTokens),
+                repeatPenalty = sp.getFloat("p_${newName}_repeat", d.repeatPenalty),
+            )
+        }
+    }
+
+    /** Restablece los ajustes de generación del modelo activo a los recomendados. */
+    @Synchronized
+    fun resetProfile(modelName: String) {
+        val d = defaultsFor(modelName)
+        update { it.copy(temperature = d.temperature, topP = d.topP, topK = d.topK, maxTokens = d.maxTokens, repeatPenalty = d.repeatPenalty) }
     }
 }

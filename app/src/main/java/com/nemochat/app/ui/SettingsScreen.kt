@@ -31,11 +31,22 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     val sysInfo by vm.engine.systemInfo.collectAsStateWithLifecycle()
 
     var url by rememberSaveable { mutableStateOf(s.modelUrl) }
+    var modelToDelete by remember { mutableStateOf<java.io.File?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importLocal(uri)
+    }
+
+    modelToDelete?.let { f ->
+        AlertDialog(
+            onDismissRequest = { modelToDelete = null },
+            title = { Text("¿Borrar este modelo?") },
+            text = { Text("«${f.name}» se eliminará del teléfono (${formatBytes(f.length())}). Tus conversaciones no se tocan.") },
+            confirmButton = { TextButton(onClick = { vm.deleteModel(f); modelToDelete = null }) { Text("Borrar") } },
+            dismissButton = { TextButton(onClick = { modelToDelete = null }) { Text("Cancelar") } },
+        )
     }
 
     Scaffold(topBar = {
@@ -48,8 +59,21 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
         ) {
             // ------------------------------------------------ Modelo
             Section("Modelo") {
-                Text(installed?.let { "Activo: ${it.name} (${formatBytes(it.length())})" } ?: "No hay ningún modelo instalado",
-                    style = MaterialTheme.typography.bodyMedium)
+                val modelList by vm.models.models.collectAsStateWithLifecycle()
+                if (modelList.isEmpty()) Text("No hay ningún modelo instalado", style = MaterialTheme.typography.bodyMedium)
+                modelList.forEach { f ->
+                    val (title, desc) = com.nemochat.app.data.prettyModel(f.name)
+                    val isActive = f.absolutePath == installed?.absolutePath
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        RadioButton(selected = isActive, onClick = { vm.selectModel(f) })
+                        Column(Modifier.weight(1f)) {
+                            Text(title + if (isActive) " · activo" else "", style = MaterialTheme.typography.titleSmall)
+                            Text("$desc · ${formatBytes(f.length())}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { modelToDelete = f }) { Icon(Icons.Default.DeleteOutline, "Borrar modelo") }
+                    }
+                }
                 val mi = remember { ActivityManager.MemoryInfo() }
                 val am = LocalContext.current.getSystemService(ActivityManager::class.java)
                 am.getMemoryInfo(mi)
@@ -116,6 +140,14 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 OutlinedButton(onClick = { vm.updateSettings { it.copy(threads = 0, tuneEpoch = it.tuneEpoch + 1) } }) {
                     Icon(Icons.Default.Speed, null); Spacer(Modifier.width(8.dp)); Text("Volver a medir la velocidad")
                 }
+                Text("Liberar el modelo de la RAM tras estar sin usar", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3 to "3 min", 10 to "10 min", 30 to "30 min", 60 to "1 h", 0 to "Nunca").forEach { (m, lbl) ->
+                        FilterChip(selected = s.idleMinutes == m, onClick = { vm.updateSettings { it.copy(idleMinutes = m) } }, label = { Text(lbl) })
+                    }
+                }
+                Text("Tu conversación no se pierde: al escribir de nuevo el modelo se carga otra vez (unos segundos).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 var kv by remember { mutableStateOf(vm.engine.stateBytes()) }
                 Text("Memoria de conversaciones guardada en disco: ${formatBytes(kv)}. Sirve para retomar un chat largo sin " +
                     "volver a leerlo entero (más rápida la primera respuesta tras el reposo o al cambiar de chat).",
@@ -131,7 +163,13 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 SliderRow("Top-k", if (s.topK == 0) "desactivado" else "${s.topK}", s.topK.toFloat(), 0f..100f, 19,
                     "Nº máximo de candidatos por token (0 = sin límite)") { v -> vm.updateSettings { it.copy(topK = (v / 5).toInt() * 5) } }
                 SliderRow("Máx. tokens de respuesta", "${s.maxTokens}", s.maxTokens.toFloat(), 64f..4096f, 62,
-                    null) { v -> vm.updateSettings { it.copy(maxTokens = (v / 64).toInt() * 64) } }
+                    "Los modelos que razonan antes de responder (como LFM2.5) necesitan un valor alto, 1024 o más.") { v -> vm.updateSettings { it.copy(maxTokens = (v / 64).toInt() * 64) } }
+                SliderRow("Penalización de repetición", if (s.repeatPenalty <= 1.0001f) "desactivada" else "%.2f".format(s.repeatPenalty),
+                    s.repeatPenalty, 1.0f..1.3f, 29,
+                    "Evita que el modelo repita palabras. 1,05 es lo habitual.") { v -> vm.updateSettings { it.copy(repeatPenalty = (v * 100).toInt() / 100f) } }
+                Text("Estos ajustes (temperatura, top-p, top-k, penalización y máx. tokens) se guardan por separado para cada modelo.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { vm.resetModelSettings() }) { Text("Restablecer a los valores recomendados de este modelo") }
 
                 SliderRow("Hilos de CPU", if (s.threads == 0) "automático" else "${s.threads}", s.threads.toFloat(), 0f..8f, 7,
                     "Automático usa solo los núcleos rápidos de tu procesador (lo mejor en casi todos los móviles). Si pruebas un número, mira los tok/s. Cambiarlo recarga el modelo.") { v ->

@@ -3,7 +3,9 @@ package com.nemochat.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -116,10 +118,33 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Default.Menu, "Conversaciones") }
                     },
                     title = {
-                        Column {
+                        val modelList by vm.models.models.collectAsStateWithLifecycle()
+                        val activeModel by vm.models.installed.collectAsStateWithLifecycle()
+                        var drag by remember { mutableFloatStateOf(0f) }
+                        Column(
+                            Modifier.pointerInput(modelList, activeModel) {
+                                // Deslizar el título a izquierda/derecha cambia de modelo (como los modos de Bing Chat)
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragEnd = {
+                                        val i = modelList.indexOfFirst { it.absolutePath == activeModel?.absolutePath }
+                                        if (modelList.size > 1 && i >= 0 && kotlin.math.abs(drag) > 120f) {
+                                            val n = if (drag < 0) (i + 1) % modelList.size else (i - 1 + modelList.size) % modelList.size
+                                            vm.selectModel(modelList[n])
+                                        }
+                                    },
+                                ) { _, amount -> drag += amount }
+                            }
+                        ) {
                             Text(conversations.firstOrNull { it.id == activeId }?.title ?: "NemoChat",
                                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            StatusLine(status)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusLine(status)
+                                if (modelList.isNotEmpty()) {
+                                    Spacer(Modifier.width(10.dp))
+                                    ModelPicker(modelList, activeModel, onSelect = vm::selectModel, onMore = onOpenSettings)
+                                }
+                            }
                         }
                     },
                     actions = {
@@ -251,6 +276,34 @@ private fun ChatDrawer(
 fun appVersion(ctx: android.content.Context): String = try {
     ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
 } catch (_: Exception) { "" }
+
+/** Selector de modelo (modo) junto al estado: toca para elegir, o desliza el título. */
+@Composable
+private fun ModelPicker(models: List<java.io.File>, active: java.io.File?, onSelect: (java.io.File) -> Unit, onMore: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = active?.let { com.nemochat.app.data.prettyModel(it.name).first } ?: "Modelo"
+    Box {
+        Surface(onClick = { open = true }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            models.forEach { f ->
+                val (t, d) = com.nemochat.app.data.prettyModel(f.name)
+                DropdownMenuItem(
+                    text = { Column { Text(t, style = MaterialTheme.typography.titleSmall); Text(d, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                    leadingIcon = { if (f.absolutePath == active?.absolutePath) Icon(Icons.Default.Check, null) },
+                    onClick = { open = false; onSelect(f) },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Descargar más modelos…") }, leadingIcon = { Icon(Icons.Default.Download, null) },
+                onClick = { open = false; onMore() })
+        }
+    }
+}
 
 @Composable
 private fun StatusLine(status: UiStatus) {

@@ -217,7 +217,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
 JNIEXPORT jint JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong handle, jobjectArray jroles,
                                                     jobjectArray jcontents, jint max_tokens, jfloat temp,
-                                                    jfloat top_p, jint top_k, jobject sink) {
+                                                    jfloat top_p, jint top_k, jfloat repeat_pen, jobject sink) {
     auto *e = reinterpret_cast<Engine *>(handle);
     if (!e) { set_error("El modelo no está cargado."); return RC_ERROR; }
     llama_sampler *smpl = nullptr;
@@ -260,6 +260,10 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
         // 3) Sampler
         llama_sampler_chain_params sp = llama_sampler_chain_default_params();
         smpl = llama_sampler_chain_init(sp);
+        // Penalización por repetir (solo sobre los últimos 64 tokens generados; barata).
+        if (repeat_pen > 1.0001f) {
+            llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(e->vocab), 64, repeat_pen, 0.0f, 0.0f));
+        }
         if (temp <= 0.0f) {
             llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
         } else {

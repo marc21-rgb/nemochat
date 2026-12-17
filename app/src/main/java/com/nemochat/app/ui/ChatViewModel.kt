@@ -1,6 +1,7 @@
 package com.nemochat.app.ui
 
 import android.app.Application
+import java.io.File
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -138,9 +139,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val sb = StringBuilder()
             val statsBefore = engine.lastStats.value
             try {
-                engine.generate(chatId, s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens))
+                engine.generate(chatId, s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens, s.repeatPenalty))
                     .collect { chunk -> sb.append(chunk); replace(botId, cleanModelText(sb.toString()), false) }
-                if (cleanModelText(sb.toString()).isBlank()) replace(botId, "(El modelo no generó respuesta. Prueba a reformular el mensaje.)", true)
+                if (cleanModelText(sb.toString()).isBlank()) {
+                    val thinking = sb.contains("<think>") || sb.contains("<|channel>")
+                    replace(botId, if (thinking) "(El modelo se quedó razonando y no llegó a responder. Sube el «Máx. tokens de respuesta» en Configuración.)"
+                        else "(El modelo no generó respuesta. Prueba a reformular el mensaje.)", true)
+                }
                 else {
                     autoRetries = 2   // generación correcta: el motor está sano
                     engine.lastStats.value?.takeIf { it !== statsBefore }?.let { st ->
@@ -179,6 +184,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val b = s.indexOf("<channel|>", a)
             s = if (b < 0) s.substring(0, a) else s.removeRange(a, b + "<channel|>".length)
         }
+        // Modelos que razonan con <think>…</think> (p. ej. LFM2.5): el razonamiento no se muestra.
+        while (true) {
+            val a = s.indexOf("<think>")
+            if (a < 0) break
+            val b = s.indexOf("</think>", a)
+            s = if (b < 0) s.substring(0, a) else s.removeRange(a, b + "</think>".length)
+        }
+        s = s.replace("</think>", "")
         return s.replace("<turn|>", "").replace("<|turn>", "").replace("<bos>", "").replace("<eos>", "")
             .replace("<pad>", "").trimStart()
     }
@@ -189,6 +202,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun removeMsg(id: Long) { _messages.update { l -> l.filterNot { it.id == id } } }
 
     // ------------------------------------------------------------------ acciones
+
+    /** Cambia entre los modelos ya descargados (cada uno con sus propios ajustes). */
+    fun selectModel(f: File) {
+        if (models.installed.value?.absolutePath == f.absolutePath) return
+        viewModelScope.launch { stopAndJoin(); models.setActive(f) }
+    }
+
+    fun deleteModel(f: File) { models.deleteModel(f) }
+
+    fun resetModelSettings() { models.installed.value?.let { a.settings.resetProfile(it.name) } }
 
     fun retry() {
         val st = status.value

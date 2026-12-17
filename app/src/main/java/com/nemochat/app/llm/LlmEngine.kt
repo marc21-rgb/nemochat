@@ -28,7 +28,7 @@ sealed interface EngineState {
     data class Error(val message: String, val canAutoRetry: Boolean = false) : EngineState
 }
 
-data class GenParams(val temperature: Float, val topP: Float, val topK: Int, val maxTokens: Int)
+data class GenParams(val temperature: Float, val topP: Float, val topK: Int, val maxTokens: Int, val repeatPenalty: Float = 1.0f)
 
 /** Estadísticas de la última respuesta. */
 data class GenStats(val tokens: Int, val tokensPerSec: Float, val firstTokenMs: Long)
@@ -39,7 +39,7 @@ data class GenStats(val tokens: Int, val tokensPerSec: Float, val firstTokenMs: 
  * Si el proceso del motor muere, el estado pasa a Error con un mensaje claro y la
  * interfaz sigue funcionando.
  */
-class LlmEngine(context: Context) {
+class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000L }) {
     private val ctx = context.applicationContext
     private val _state = MutableStateFlow<EngineState>(EngineState.Unloaded)
     val state: StateFlow<EngineState> = _state.asStateFlow()
@@ -134,8 +134,9 @@ class LlmEngine(context: Context) {
             while (true) {
                 delay(20_000)
                 val st = _state.value
-                if (st is EngineState.Ready && active == null && !mutex.isLocked &&
-                    System.currentTimeMillis() - lastActivity > IDLE_MS) sleep(st.modelName)
+                val idle = idleMs()
+                if (idle > 0 && st is EngineState.Ready && active == null && !mutex.isLocked &&
+                    System.currentTimeMillis() - lastActivity > idle) sleep(st.modelName)
             }
         }
     }
@@ -252,7 +253,7 @@ class LlmEngine(context: Context) {
                     putStringArray("roles", all.map { t -> t.first }.toTypedArray())
                     putStringArray("contents", all.map { t -> t.second }.toTypedArray())
                     putInt("maxTokens", p.maxTokens); putFloat("temp", p.temperature)
-                    putFloat("topP", p.topP); putInt("topK", p.topK)
+                    putFloat("topP", p.topP); putInt("topK", p.topK); putFloat("repeat", p.repeatPenalty)
                 }
             })
         } catch (e: Exception) {
@@ -349,7 +350,6 @@ class LlmEngine(context: Context) {
     }
 
     private companion object {
-        const val IDLE_MS = 3 * 60_000L
         const val DIED_MESSAGE = "El motor de IA se cerró inesperadamente, casi siempre por falta de memoria. " +
                 "Tu conversación está a salvo. Cierra otras aplicaciones, reduce el «Contexto máximo» " +
                 "o usa una cuantización más pequeña, y pulsa «Reintentar»."

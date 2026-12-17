@@ -126,7 +126,7 @@ class LlmService : Service() {
 
         val rc = try {
             NativeLlama.nativeGenerate(h, roles, contents, d.getInt("maxTokens"), d.getFloat("temp"),
-                d.getFloat("topP"), d.getInt("topK")) { bytes ->
+                d.getFloat("topP"), d.getInt("topK"), d.getFloat("repeat", 1.0f)) { bytes ->
                 val now = SystemClock.elapsedRealtime()
                 if (n == 0) first = now
                 last = now; n++
