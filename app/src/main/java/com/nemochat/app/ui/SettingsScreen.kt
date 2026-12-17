@@ -64,6 +64,22 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     is DownloadState.Failed -> Text(d.message, color = MaterialTheme.colorScheme.error)
                     else -> {}
                 }
+                val busyDl = download is DownloadState.Downloading || download is DownloadState.Resolving || download is DownloadState.Importing
+                Text("Modelos recomendados", style = MaterialTheme.typography.titleSmall)
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("LFM2.5 8B-A1B · rápido (MoE)", style = MaterialTheme.typography.titleSmall)
+                        Text("De sus 8.300 M de parámetros solo usa ~1.500 M por palabra, así que lee mucha menos memoria y debería " +
+                            "responder bastante más rápido que un modelo denso de tamaño parecido. Ocupa 5,2 GB. Con menos parámetros " +
+                            "activos, el estilo y los detalles pueden diferir del modelo actual.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { url = com.nemochat.app.data.FAST_MODEL_URL; vm.downloadFrom(url) }, enabled = !busyDl) {
+                            Icon(Icons.Default.Bolt, null); Spacer(Modifier.width(6.dp)); Text("Descargar y usar este")
+                        }
+                        Text("Al terminar la descarga sustituye al modelo actual (para volver al anterior hay que descargarlo otra vez).",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 OutlinedTextField(
                     value = url, onValueChange = { url = it }, label = { Text("Enlace de Hugging Face") },
                     supportingText = { Text("Repositorio (usuario/modelo) o enlace directo a un .gguf") },

@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Repositorio de Hugging Face del modelo por defecto. */
+/** Modelo MoE recomendado para móviles de 12 GB: ~8.300 M de parámetros, solo ~1.500 M activos por palabra (oficial de Liquid AI). */
+const val FAST_MODEL_URL = "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/main/LFM2.5-8B-A1B-Q4_K_M.gguf"
 const val DEFAULT_MODEL_URL = "https://huggingface.co/luvette/Nemotron-3.5-Bolt-E4B-unlocked-GGUF/resolve/main/Nemotron-3.5-Bolt-E4B-unlocked-Q4_K_M.gguf"
 
 data class SystemPreset(val id: String, val name: String, val text: String)
