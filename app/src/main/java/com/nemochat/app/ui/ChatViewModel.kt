@@ -129,6 +129,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = a.settings.value
         val chatId = _activeId.value
         val botId = nextId++
+        // «Razonar paso a paso»: para modelos que no razonan solos se les pide en el system prompt.
+        val reasons = models.installed.value?.name?.contains("LFM", ignoreCase = true) == true
+        val sys = if (s.forceReasoning && !reasons)
+            s.systemPrompt + "\n\nAntes de responder, razona paso a paso dentro de <think> y </think>. " +
+                "Después, fuera de esas etiquetas, da solo la respuesta final."
+        else s.systemPrompt
         // Contexto para el modelo: solo mensajes válidos (sin errores ni respuestas vacías)
         val turns = _messages.value.filter { !it.isError && it.text.isNotBlank() }.map { it.role to it.text }
         _messages.value = _messages.value + ChatMessage(botId, "assistant", "")
@@ -139,8 +145,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val sb = StringBuilder()
             val statsBefore = engine.lastStats.value
             try {
-                engine.generate(chatId, s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens, s.repeatPenalty))
-                    .collect { chunk -> sb.append(chunk); replace(botId, cleanModelText(sb.toString()), false) }
+                engine.generate(chatId, sys, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens, s.repeatPenalty))
+                    .collect { chunk -> sb.append(chunk); val (th, ans) = splitModelText(sb.toString()); replace(botId, ans, false, th) }
                 if (cleanModelText(sb.toString()).isBlank()) {
                     val thinking = sb.contains("<think>") || sb.contains("<|channel>")
                     replace(botId, if (thinking) "(El modelo se quedó razonando y no llegó a responder. Sube el «Máx. tokens de respuesta» en Configuración.)"
@@ -173,31 +179,40 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Limpia la salida cruda del modelo: quita las marcas internas (<turn|>, <bos>…) y los bloques de
-     * «razonamiento» <|channel>…<channel|> (también mientras aún están abiertos, para que no se vean a medias).
+     * Separa la salida cruda del modelo en (razonamiento, respuesta) y quita las marcas internas.
+     * Reconoce <think>…</think> (LFM2.5, Qwen…) y <|channel>…<channel|> (Gemma 4). Si el bloque aún está abierto,
+     * todo lo que llega es razonamiento (la respuesta aparece cuando se cierra).
      */
-    private fun cleanModelText(raw: String): String {
-        var s = raw
+    private fun splitModelText(raw: String): Pair<String, String> {
+        var s = raw.replace("<turn|>", "").replace("<|turn>", "").replace("<bos>", "").replace("<eos>", "").replace("<pad>", "")
+        val thought = StringBuilder()
+        var answer = ""
+        // <|channel>…<channel|>
         while (true) {
             val a = s.indexOf("<|channel>")
             if (a < 0) break
             val b = s.indexOf("<channel|>", a)
-            s = if (b < 0) s.substring(0, a) else s.removeRange(a, b + "<channel|>".length)
+            if (b < 0) { thought.append(s.substring(a + "<|channel>".length)); s = s.substring(0, a); break }
+            thought.append(s.substring(a + "<|channel>".length, b)); s = s.removeRange(a, b + "<channel|>".length)
         }
-        // Modelos que razonan con <think>…</think> (p. ej. LFM2.5): el razonamiento no se muestra.
-        while (true) {
-            val a = s.indexOf("<think>")
-            if (a < 0) break
-            val b = s.indexOf("</think>", a)
-            s = if (b < 0) s.substring(0, a) else s.removeRange(a, b + "</think>".length)
+        // <think>…</think>
+        val open = s.indexOf("<think>")
+        val close = s.indexOf("</think>")
+        when {
+            open >= 0 && close > open -> {
+                thought.append(s.substring(open + 7, close)); answer = s.substring(0, open) + s.substring(close + 8)
+            }
+            open >= 0 -> { thought.append(s.substring(open + 7)); answer = s.substring(0, open) }
+            close >= 0 -> { thought.append(s.substring(0, close)); answer = s.substring(close + 8) }   // la plantilla ya abrió <think>
+            else -> answer = s
         }
-        s = s.replace("</think>", "")
-        return s.replace("<turn|>", "").replace("<|turn>", "").replace("<bos>", "").replace("<eos>", "")
-            .replace("<pad>", "").trimStart()
+        return thought.toString().trim() to answer.trimStart()
     }
 
-    private fun replace(id: Long, text: String, err: Boolean) {
-        _messages.update { l -> l.map { if (it.id == id) it.copy(text = text, isError = err) else it } }
+    private fun cleanModelText(raw: String): String = splitModelText(raw).second
+
+    private fun replace(id: Long, text: String, err: Boolean, thought: String? = null) {
+        _messages.update { l -> l.map { if (it.id == id) it.copy(text = text, isError = err, thought = thought ?: it.thought) else it } }
     }
     private fun removeMsg(id: Long) { _messages.update { l -> l.filterNot { it.id == id } } }
 

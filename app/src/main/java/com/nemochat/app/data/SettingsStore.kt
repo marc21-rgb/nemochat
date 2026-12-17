@@ -34,6 +34,8 @@ data class AppSettings(
     val maxTokens: Int = 512,
     /** Penalización por repetir palabras (1,0 = desactivada). */
     val repeatPenalty: Float = 1.0f,
+    /** Pide a modelos que no razonan solos que piensen paso a paso (experimental). */
+    val forceReasoning: Boolean = false,
     /** Minutos sin uso tras los que el modelo sale de la RAM (0 = nunca). */
     val idleMinutes: Int = 30,
     val contextSize: Int = 4096,
@@ -72,6 +74,7 @@ class SettingsStore(context: Context) {
                 topK = sp.getInt("topK", d.topK),
                 maxTokens = sp.getInt("maxTokens", d.maxTokens),
                 repeatPenalty = sp.getFloat("repeatPenalty", d.repeatPenalty),
+                forceReasoning = sp.getBoolean("forceReasoning", d.forceReasoning),
                 idleMinutes = sp.getInt("idleMinutes", d.idleMinutes),
                 contextSize = sp.getInt("contextSize", d.contextSize),
                 threads = sp.getInt("threads", d.threads),
@@ -92,7 +95,7 @@ class SettingsStore(context: Context) {
         sp.edit()
             .putFloat("temperature", n.temperature).putFloat("topP", n.topP)
             .putInt("topK", n.topK).putInt("maxTokens", n.maxTokens)
-            .putFloat("repeatPenalty", n.repeatPenalty).putInt("idleMinutes", n.idleMinutes)
+            .putFloat("repeatPenalty", n.repeatPenalty).putBoolean("forceReasoning", n.forceReasoning).putInt("idleMinutes", n.idleMinutes)
             .putInt("contextSize", n.contextSize).putInt("threads", n.threads).putInt("tuneEpoch", n.tuneEpoch).putString("presetId", n.presetId)
             .putString("systemPrompt", n.systemPrompt).putString("modelUrl", n.modelUrl)
             .putString("activeModelPath", n.activeModelPath).putInt("themeMode", n.themeMode)

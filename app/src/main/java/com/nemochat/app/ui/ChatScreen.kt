@@ -82,7 +82,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
         follow = true
         if (messages.isNotEmpty()) { listState.scrollToItem(messages.size - 1); listState.scrollBy(100_000f) }
     }
-    LaunchedEffect(messages.lastOrNull()?.text?.length) {
+    LaunchedEffect(messages.lastOrNull()?.text?.length, messages.lastOrNull()?.thought?.length) {
         if (follow && messages.isNotEmpty()) listState.scrollBy(100_000f)   // al final del mensaje, no a su principio
     }
     BackHandler(drawerState.isOpen) { scope.launch { drawerState.close() } }
@@ -476,12 +476,42 @@ private fun Bubble(m: ChatMessage, typing: Boolean, loadingModel: Boolean = fals
             Text(m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(14.dp))
         }
         // Respuesta del modelo: sin burbuja, a todo el ancho, como en ChatGPT
-        else -> Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-            if (typing && loadingModel) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("Cargando el modelo en memoria…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (typing) TypingDots() else SelectionContainer { MarkdownText(m.text) }
+        else -> Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (m.thought.isNotEmpty()) ThoughtBlock(m.thought, live = typing)
+            if (typing && m.thought.isEmpty()) {
+                if (loadingModel) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Cargando el modelo en memoria…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else TypingDots()
+            } else if (m.text.isNotEmpty()) SelectionContainer { MarkdownText(m.text) }
+        }
+    }
+}
+
+/** Bloque desplegable con el razonamiento del modelo. Abierto mientras piensa; se pliega al empezar la respuesta. */
+@Composable
+private fun ThoughtBlock(thought: String, live: Boolean) {
+    var expanded by remember { mutableStateOf(live) }
+    LaunchedEffect(live) { expanded = live }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
+        onClick = { expanded = !expanded }) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (live) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Psychology, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(8.dp))
+                Text(if (live) "Pensando…" else "Razonamiento", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded) {
+                Spacer(Modifier.height(8.dp))
+                SelectionContainer {
+                    Text(thought, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
