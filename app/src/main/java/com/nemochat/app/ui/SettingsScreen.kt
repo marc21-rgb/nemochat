@@ -118,7 +118,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                         Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(6.dp)); Text("Archivo local")
                     }
                 }
-                TextButton(onClick = { url = com.nemochat.app.data.DEFAULT_MODEL_URL }) { Text("Restaurar modelo por defecto") }
+                TextButton(onClick = { url = com.nemochat.app.data.FAST_MODEL_URL }) { Text("Restaurar modelo por defecto") }
                 if (status is UiStatus.Error && !(status as UiStatus.Error).fromDownload) {
                     Text((status as UiStatus.Error).message, color = MaterialTheme.colorScheme.error)
                 }

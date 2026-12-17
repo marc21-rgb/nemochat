@@ -43,7 +43,7 @@ data class AppSettings(
     val tuneEpoch: Int = 0,
     val presetId: String = "general",
     val systemPrompt: String = SYSTEM_PRESETS[0].text,
-    val modelUrl: String = DEFAULT_MODEL_URL,
+    val modelUrl: String = FAST_MODEL_URL,
     val activeModelPath: String? = null,
     /** 0 = sistema, 1 = claro, 2 = oscuro */
     val themeMode: Int = 0,
