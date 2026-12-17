@@ -50,6 +50,8 @@ data class AppSettings(
     val activeModelPath: String? = null,
     /** 0 = sistema, 1 = claro, 2 = oscuro */
     val themeMode: Int = 0,
+    /** Experimental: añade al system prompt una descripción de la app y de la configuración actual. */
+    val appAware: Boolean = true,
 )
 
 /** Ajustes persistentes (SharedPreferences) expuestos como StateFlow. */
@@ -97,6 +99,7 @@ class SettingsStore(context: Context) {
                 modelUrl = sp.getString("modelUrl", d.modelUrl) ?: d.modelUrl,
                 activeModelPath = sp.getString("activeModelPath", null),
                 themeMode = sp.getInt("themeMode", d.themeMode),
+                appAware = sp.getBoolean("appAware", d.appAware),
             )
         } catch (e: Exception) { d } // preferencias corruptas -> valores por defecto
     }
@@ -111,7 +114,7 @@ class SettingsStore(context: Context) {
             .putFloat("repeatPenalty", n.repeatPenalty).putInt("thinkBudget", n.thinkBudget).putInt("idleMinutes", n.idleMinutes)
             .putInt("contextSize", n.contextSize).putInt("threads", n.threads).putInt("tuneEpoch", n.tuneEpoch).putString("presetId", n.presetId)
             .putString("systemPrompt", n.systemPrompt).putString("modelUrl", n.modelUrl)
-            .putString("activeModelPath", n.activeModelPath).putInt("themeMode", n.themeMode)
+            .putString("activeModelPath", n.activeModelPath).putInt("themeMode", n.themeMode).putBoolean("appAware", n.appAware)
             .apply()
     }
 

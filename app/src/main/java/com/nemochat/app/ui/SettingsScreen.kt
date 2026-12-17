@@ -222,6 +222,15 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     label = { Text("Instrucciones para el modelo") },
                     modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 10,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Que el modelo conozca la app (experimental)", style = MaterialTheme.typography.titleSmall)
+                        Text("Le explica al modelo cómo es NemoChat y tu configuración actual, para que pueda ayudarte a usarla. " +
+                            "Añade unas 200 palabras al principio de cada chat nuevo, así que el primer mensaje tarda algo más.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = s.appAware, onCheckedChange = { on -> vm.updateSettings { it.copy(appAware = on) } })
+                }
             }
 
             // ------------------------------------------------ Apariencia

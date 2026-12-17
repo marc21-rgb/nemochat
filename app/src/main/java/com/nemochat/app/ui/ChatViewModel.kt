@@ -49,7 +49,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Estimación (0..1) de cuánto del contexto ocupa la conversación (≈ 3,2 caracteres por token). */
     val contextUse: StateFlow<Float> = combine(_messages, settings) { msgs, s ->
-        val chars = s.systemPrompt.length + msgs.filter { !it.isError }.sumOf { it.text.length + 12 }
+        val chars = s.systemPrompt.length + (if (s.appAware) 1000 else 0) + msgs.filter { !it.isError }.sumOf { it.text.length + 12 }
         (chars / 3.2f) / s.contextSize.coerceAtLeast(1)
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, 0f)
 
@@ -142,7 +142,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = a.settings.value
         val chatId = _activeId.value
         val botId = nextId++
-        val sys = s.systemPrompt
+        val sys = if (s.appAware) {
+            s.systemPrompt + "\n\n" + com.nemochat.app.data.appKnowledge(
+                s, a.models.installed.value?.let { com.nemochat.app.data.prettyModel(it.name).first } ?: "ninguno", appVersion(a))
+        } else s.systemPrompt
         // Contexto para el modelo: solo mensajes válidos (sin errores ni respuestas vacías)
         val turns = _messages.value.filter { !it.isError && it.text.isNotBlank() }.map { it.role to it.text }
         _messages.value = _messages.value + ChatMessage(botId, "assistant", "")
