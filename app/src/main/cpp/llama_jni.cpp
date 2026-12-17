@@ -220,7 +220,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
 JNIEXPORT jint JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong handle, jobjectArray jroles,
                                                     jobjectArray jcontents, jint max_tokens, jfloat temp,
-                                                    jfloat top_p, jint top_k, jfloat repeat_pen, jobject sink) {
+                                                    jfloat top_p, jint top_k, jfloat repeat_pen, jint think_budget, jobject sink) {
     auto *e = reinterpret_cast<Engine *>(handle);
     if (!e) { set_error("El modelo no está cargado."); return RC_ERROR; }
     llama_sampler *smpl = nullptr;
@@ -245,12 +245,17 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
         bool has_sys = msgs[0].first == "system";
         size_t first = has_sys ? 1 : 0;
         std::vector<llama_token> toks;
+        bool prompt_in_think = false;   // la plantilla ya abrió <think> en el prompt
         while (true) {
             std::string prompt = build_prompt(e, msgs, first, has_sys);
             if (!tokenize(e, prompt, toks)) { set_error("Fallo al tokenizar el texto."); return RC_ERROR; }
             if (llama_vocab_get_add_bos(e->vocab) && (toks.empty() || toks[0] != llama_vocab_bos(e->vocab)) &&
                 prompt.find("<|im_start|>") == 0) {
                 toks.insert(toks.begin(), llama_vocab_bos(e->vocab));
+            }
+            {
+                size_t k = prompt.find_last_not_of(" \n\r\t");
+                prompt_in_think = k != std::string::npos && k >= 6 && prompt.compare(k - 6, 7, "<think>") == 0;
             }
             if ((int)toks.size() <= budget) break;
             if (first + 1 >= msgs.size()) {          // solo queda el último mensaje
@@ -306,9 +311,38 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
         jint rc = RC_MAX_TOKENS;
         int n_pos = (int)toks.size();
         char piece[256];
+        // Presupuesto de razonamiento: si el modelo piensa (<think>…) más de think_budget tokens, se le
+        // cierra el bloque (</think>) a la fuerza y pasa a responder. think_budget < 0 = sin límite.
+        int think_state = prompt_in_think ? 1 : 0;   // 0 aún no, 1 pensando, 2 terminado
+        int think_start = 0;
+        std::string win;
         for (int i = 0; i < max_tokens; ++i) {
             if (e->stop.load()) { rc = RC_STOPPED; break; }
             if (n_pos + 1 >= e->n_ctx) { rc = RC_CTX_FULL; break; }
+
+            if (think_budget >= 0 && think_state == 1 && (i - think_start) >= think_budget) {
+                think_state = 2;
+                static const std::string inj_text = "\n</think>\n\n";
+                std::vector<llama_token> inj;
+                if (tokenize(e, inj_text, inj) && !inj.empty() && n_pos + (int)inj.size() + 2 < e->n_ctx) {
+                    llama_batch ib = llama_batch_get_one(inj.data(), (int)inj.size());
+                    if (llama_decode(e->ctx, ib) != 0) {
+                        e->cached.clear();
+                        llama_memory_clear(mem, true);
+                        set_error("Error durante la generación (posible falta de memoria).");
+                        rc = RC_ERROR;
+                        break;
+                    }
+                    e->cached.insert(e->cached.end(), inj.begin(), inj.end());
+                    n_pos += (int)inj.size();
+                    jbyteArray ja = env->NewByteArray((jsize)inj_text.size());
+                    env->SetByteArrayRegion(ja, 0, (jsize)inj_text.size(), reinterpret_cast<const jbyte *>(inj_text.data()));
+                    jboolean cont = env->CallBooleanMethod(sink, on_token, ja);
+                    env->DeleteLocalRef(ja);
+                    if (env->ExceptionCheck()) { env->ExceptionClear(); rc = RC_STOPPED; break; }
+                    if (!cont) { rc = RC_STOPPED; break; }
+                }
+            }
 
             llama_token tok = llama_sampler_sample(smpl, e->ctx, -1);
             if (llama_vocab_is_eog(e->vocab, tok)) { rc = RC_EOS; break; }
@@ -316,6 +350,12 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
             int n = llama_token_to_piece(e->vocab, tok, piece, sizeof(piece), 0, true);
             // Fin de turno de la familia Gemma 4 (por si el vocabulario no lo marca como EOG)
             if (n >= 7 && (memcmp(piece, "<turn|>", 7) == 0 || memcmp(piece, "<|turn>", 7) == 0)) { rc = RC_EOS; break; }
+            if (n > 0 && think_state < 2) {
+                win.append(piece, (size_t)n);
+                if (win.size() > 48) win.erase(0, win.size() - 48);
+                if (think_state == 0 && win.find("<think>") != std::string::npos) { think_state = 1; think_start = i; }
+                else if (think_state == 1 && win.find("</think>") != std::string::npos) think_state = 2;
+            }
             if (n > 0) {
                 jbyteArray arr = env->NewByteArray(n);
                 env->SetByteArrayRegion(arr, 0, n, reinterpret_cast<const jbyte *>(piece));

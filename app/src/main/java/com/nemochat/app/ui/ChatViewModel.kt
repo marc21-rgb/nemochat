@@ -147,7 +147,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val sb = StringBuilder()
             val statsBefore = engine.lastStats.value
             try {
-                engine.generate(chatId, sys, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens, s.repeatPenalty))
+                engine.generate(chatId, sys, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens, s.repeatPenalty, s.thinkBudget))
                     .collect { chunk -> sb.append(chunk); val (th, ans) = splitModelText(sb.toString()); replace(botId, ans, false, th) }
                 if (cleanModelText(sb.toString()).isBlank()) {
                     val thinking = sb.contains("<think>") || sb.contains("<|channel>")

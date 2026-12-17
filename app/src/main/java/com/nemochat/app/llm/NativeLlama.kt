@@ -38,7 +38,7 @@ object NativeLlama {
     external fun nativeTune(handle: Long, candidates: IntArray): FloatArray
     external fun nativeGenerate(
         handle: Long, roles: Array<String>, contents: Array<String>,
-        maxTokens: Int, temp: Float, topP: Float, topK: Int, repeatPen: Float, sink: TokenSink,
+        maxTokens: Int, temp: Float, topP: Float, topK: Int, repeatPen: Float, thinkBudget: Int, sink: TokenSink,
     ): Int
     external fun nativeStop(handle: Long)
     external fun nativeFree(handle: Long)

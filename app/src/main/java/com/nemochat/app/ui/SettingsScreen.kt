@@ -164,6 +164,15 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     "Nº máximo de candidatos por token (0 = sin límite)") { v -> vm.updateSettings { it.copy(topK = (v / 5).toInt() * 5) } }
                 SliderRow("Máx. tokens de respuesta", "${s.maxTokens}", s.maxTokens.toFloat(), 64f..4096f, 62,
                     "Los modelos que razonan antes de responder (como LFM2.5) necesitan un valor alto, 1024 o más.") { v -> vm.updateSettings { it.copy(maxTokens = (v / 64).toInt() * 64) } }
+                Text("Razonamiento (modelos que piensan antes de responder)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Sin límite" to -1, "Largo" to 1000, "Corto" to 300, "Nada" to 0).forEach { (label, v) ->
+                        FilterChip(selected = s.thinkBudget == v, onClick = { vm.updateSettings { it.copy(thinkBudget = v) } }, label = { Text(label) })
+                    }
+                }
+                Text("Limita cuánto «piensa» el modelo rápido antes de contestar. «Nada» es lo más rápido (bueno para traducir); " +
+                    "«Corto» (unos 300 tokens) es un término medio; «Sin límite» da más calidad en problemas difíciles pero tarda. No afecta al modelo lento.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SliderRow("Penalización de repetición", if (s.repeatPenalty <= 1.0001f) "desactivada" else "%.2f".format(s.repeatPenalty),
                     s.repeatPenalty, 1.0f..1.3f, 29,
                     "Evita que el modelo repita palabras. 1,05 es lo habitual.") { v -> vm.updateSettings { it.copy(repeatPenalty = (v * 100).toInt() / 100f) } }

@@ -29,7 +29,7 @@ sealed interface EngineState {
     data class Error(val message: String, val canAutoRetry: Boolean = false) : EngineState
 }
 
-data class GenParams(val temperature: Float, val topP: Float, val topK: Int, val maxTokens: Int, val repeatPenalty: Float = 1.0f)
+data class GenParams(val temperature: Float, val topP: Float, val topK: Int, val maxTokens: Int, val repeatPenalty: Float = 1.0f, val thinkBudget: Int = -1)
 
 /** Estadísticas de la última respuesta. */
 data class GenStats(val tokens: Int, val tokensPerSec: Float, val firstTokenMs: Long)
@@ -257,7 +257,7 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
                     putStringArray("roles", all.map { t -> t.first }.toTypedArray())
                     putStringArray("contents", all.map { t -> t.second }.toTypedArray())
                     putInt("maxTokens", p.maxTokens); putFloat("temp", p.temperature)
-                    putFloat("topP", p.topP); putInt("topK", p.topK); putFloat("repeat", p.repeatPenalty)
+                    putFloat("topP", p.topP); putInt("topK", p.topK); putFloat("repeat", p.repeatPenalty); putInt("think", p.thinkBudget)
                 }
             })
         } catch (e: Exception) {
