@@ -5,6 +5,10 @@ on:
   push:
     branches: [main, master]
 
+concurrency:
+  group: build-apk          # una compilación cada vez y en orden: así «ULTIMA» es siempre la más reciente
+  cancel-in-progress: false
+
 permissions:
   contents: write           # necesario para publicar el APK en "Releases"
 
