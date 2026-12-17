@@ -99,13 +99,25 @@ class LlmService : Service() {
                     }
                 }
             }
-            try { NativeLlama.nativeApplyThreads(h, use) } catch (_: Throwable) {}
+            // Leer el prompt es cálculo puro (no memoria): ahí conviene usar todos los núcleos rápidos aunque al generar basten menos.
+            val batchThreads = if (auto) maxOf(use, perfCores()).coerceAtMost(Runtime.getRuntime().availableProcessors()) else use
+            try { NativeLlama.nativeApplyThreads(h, use, batchThreads) } catch (_: Throwable) {}
             val sys = (if (tuneNote.isNotEmpty()) "$tuneNote | " else "") + (try { NativeLlama.nativeSystemInfo() } catch (_: Throwable) { "" })
             send(reply, LlmProto.R_LOADED) { putInt("rid", rid); putBoolean("ok", true); putString("sys", sys) }
         } catch (e: Throwable) {
             fail("Error inesperado al cargar el modelo: ${e.javaClass.simpleName}")
         }
     }
+
+    /** Nº de núcleos «rápidos» (los de mayor frecuencia); 0 si el sistema no lo deja leer. */
+    private fun perfCores(): Int = try {
+        val n = Runtime.getRuntime().availableProcessors()
+        val f = IntArray(n) { i ->
+            try { File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toInt() } catch (_: Exception) { 0 }
+        }
+        val mx = f.max()
+        if (mx <= 0) 0 else f.count { it >= mx * 0.85 }
+    } catch (_: Exception) { 0 }
 
     // ------------------------------------------------------------------ generación
 
@@ -129,6 +141,13 @@ class LlmService : Service() {
         val rc = try {
             NativeLlama.nativeGenerate(h, roles, contents, d.getInt("maxTokens"), d.getFloat("temp"),
                 d.getFloat("topP"), d.getInt("topK"), d.getFloat("repeat", 1.0f), d.getInt("think", -1)) { bytes ->
+                if (bytes.size > 3 && bytes[0] == 0.toByte() && bytes[1] == 1.toByte() && bytes[2] == 'P'.code.toByte()) {
+                    // Aviso de progreso al leer un prompt largo (no es texto del modelo)
+                    val parts = String(bytes, 3, bytes.size - 3).split('/')
+                    val dn = parts.getOrNull(0)?.toIntOrNull() ?: 0; val tt = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    if (!send(reply, LlmProto.R_PROGRESS) { putInt("gid", gid); putInt("done", dn); putInt("total", tt) }) clientAlive = false
+                    return@nativeGenerate clientAlive
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (n == 0) first = now
                 last = now; n++

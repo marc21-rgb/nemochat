@@ -59,6 +59,10 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
     var toDelete by remember { mutableStateOf<Conversation?>(null) }
     var toRename by remember { mutableStateOf<Conversation?>(null) }
     val contextUse by vm.contextUse.collectAsStateWithLifecycle()
+    val prefill by vm.prefill.collectAsStateWithLifecycle()
+    // En cuanto empiezas a escribir, si el modelo estaba dormido se carga ya (así no esperas al pulsar enviar)
+    val asleep = (status as? UiStatus.Ready)?.asleep == true
+    LaunchedEffect(input.isNotEmpty(), asleep) { if (input.isNotEmpty() && asleep) vm.prewarm() }
     val seenMax = remember(activeId) { messages.maxOfOrNull { it.id } ?: 0L }   // los mensajes ya existentes no se animan
     val lastMsg = messages.lastOrNull()
     val activity: String? = if (generating) when {
@@ -216,7 +220,8 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                                     val isLast = m == messages.last()
                                     Column(Modifier.entrance(m.id > seenMax)) {
                                         Bubble(m, typing = generating && isLast && m.role == "assistant" && m.text.isEmpty(), loadingModel = status is UiStatus.Loading,
-                                            streaming = generating && isLast && m.role == "assistant" && m.text.isNotEmpty())
+                                            streaming = generating && isLast && m.role == "assistant" && m.text.isNotEmpty(),
+                                            prefill = if (isLast) prefill else null)
                                         val canRegen = isLast && !generating && status is UiStatus.Ready
                                         val showFooter = m.role == "assistant" && !m.isError && m.text.isNotEmpty() && !(generating && isLast)
                                         if (m.cut != 0 && showFooter) {
@@ -517,7 +522,7 @@ private fun EmptyChat(ready: Boolean, onPick: (String) -> Unit, modifier: Modifi
 // --------------------------------------------------------------------------- burbujas
 
 @Composable
-private fun Bubble(m: ChatMessage, typing: Boolean, loadingModel: Boolean = false, streaming: Boolean = false) {
+private fun Bubble(m: ChatMessage, typing: Boolean, loadingModel: Boolean = false, streaming: Boolean = false, prefill: Pair<Int, Int>? = null) {
     val isUser = m.role == "user"
     when {
         isUser -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -540,7 +545,14 @@ private fun Bubble(m: ChatMessage, typing: Boolean, loadingModel: Boolean = fals
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
                     Text("Cargando el modelo en memoria…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else AliveOrb(size = 30.dp, busy = true)
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    AliveOrb(size = 30.dp, busy = true)
+                    if (prefill != null && prefill.second > 0) {
+                        Spacer(Modifier.width(10.dp))
+                        Text("Leyendo tu mensaje… ${prefill.first * 100 / prefill.second} %", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             } else if (m.text.isNotEmpty()) {
                 SelectionContainer { MarkdownText(m.text) }
                 if (streaming) AliveOrb(size = 18.dp, busy = true)
@@ -620,7 +632,7 @@ private fun InputBar(
             Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                 TextField(
                     value = value, onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f), enabled = enabled && !generating,
+                    modifier = Modifier.weight(1f), enabled = !generating,
                     placeholder = { Text(if (enabled) "Pregunta lo que quieras" else "Esperando al modelo…") },
                     maxLines = 6,
                     colors = TextFieldDefaults.colors(

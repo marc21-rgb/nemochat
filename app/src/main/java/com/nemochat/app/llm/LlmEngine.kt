@@ -49,6 +49,16 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
     /** Instrucciones de CPU que usa el motor (para comprobar que se aprovecha el procesador). */
     val systemInfo: StateFlow<String> = _systemInfo.asStateFlow()
 
+    private val _prefill = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** (hecho, total) de tokens mientras el modelo lee un prompt largo; null si no está leyendo. */
+    val prefill: StateFlow<Pair<Int, Int>?> = _prefill.asStateFlow()
+
+    /** Despierta el modelo en segundo plano (p. ej. en cuanto el usuario empieza a escribir) para que no haya espera al enviar. */
+    fun prewarm() {
+        if (_state.value !is EngineState.Sleeping) return
+        scope.launch { try { wake() } catch (_: Exception) {} }
+    }
+
     /** Cómo terminó la última generación: 0 fin, 1 detenida, 2 límite de tokens, 3 contexto lleno. */
     @Volatile var lastRc: Int = 0
         private set
@@ -290,8 +300,13 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
         val d = msg.data ?: return
         when (msg.what) {
             LlmProto.R_LOADED -> if (d.getInt("rid") == loadId) loadWaiter?.complete(d)
-            LlmProto.R_TOKEN -> if (d.getInt("gid") == gid) active?.trySend(d.getString("t").orEmpty())
+            LlmProto.R_PROGRESS -> if (d.getInt("gid") == gid) _prefill.value = d.getInt("done") to d.getInt("total")
+            LlmProto.R_TOKEN -> if (d.getInt("gid") == gid) {
+                if (_prefill.value != null) _prefill.value = null
+                active?.trySend(d.getString("t").orEmpty())
+            }
             LlmProto.R_DONE -> if (d.getInt("gid") == gid) {
+                _prefill.value = null
                 val a = active ?: return
                 active = null
                 val tokens = d.getInt("tokens"); val ms = d.getLong("genMs")

@@ -34,7 +34,7 @@ object NativeLlama {
     external fun nativeSetLogFile(path: String)
     external fun nativeSaveState(handle: Long, path: String): Boolean
     external fun nativeLoadState(handle: Long, path: String): Boolean
-    external fun nativeApplyThreads(handle: Long, n: Int)
+    external fun nativeApplyThreads(handle: Long, n: Int, nBatch: Int)
     external fun nativeTune(handle: Long, candidates: IntArray): FloatArray
     external fun nativeGenerate(
         handle: Long, roles: Array<String>, contents: Array<String>,

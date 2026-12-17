@@ -143,13 +143,28 @@ bool tokenize(Engine *e, const std::string &text, std::vector<llama_token> &out)
 
 // Procesa toks[from..] y lo va anotando en e->cached (así la caché siempre es coherente,
 // incluso si el usuario detiene la generación a mitad del prompt).
-bool decode_chunked(Engine *e, const std::vector<llama_token> &toks, size_t from) {
+// Si el prompt nuevo es largo (más de un bloque) avisa del progreso a Kotlin con un mensaje especial:
+// bytes 0x00 0x01 'P' seguidos de "hecho/total".
+bool decode_chunked(Engine *e, const std::vector<llama_token> &toks, size_t from, JNIEnv *env, jobject sink, jmethodID on_token) {
+    const size_t total = toks.size();
+    const bool report = sink && on_token && total - from > (size_t)e->n_batch;
     for (size_t i = from; i < toks.size(); i += e->n_batch) {
         if (e->stop.load()) return true;
         int n = (int)std::min<size_t>(e->n_batch, toks.size() - i);
         llama_batch b = llama_batch_get_one(const_cast<llama_token *>(toks.data()) + i, n);
         if (llama_decode(e->ctx, b) != 0) return false;
         e->cached.insert(e->cached.end(), toks.begin() + i, toks.begin() + i + n);
+        if (report) {
+            std::string m;
+            m.push_back('\0'); m.push_back('\1'); m.push_back('P');
+            m += std::to_string(i + (size_t)n) + "/" + std::to_string(total);
+            jbyteArray ja = env->NewByteArray((jsize)m.size());
+            env->SetByteArrayRegion(ja, 0, (jsize)m.size(), reinterpret_cast<const jbyte *>(m.data()));
+            jboolean cont = env->CallBooleanMethod(sink, on_token, ja);
+            env->DeleteLocalRef(ja);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); e->stop.store(true); }
+            else if (!cont) e->stop.store(true);
+        }
     }
     return true;
 }
@@ -296,7 +311,11 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
         e->cached.resize(common);
         LOGI("Prompt: %zu tokens, %zu reutilizados de la caché", toks.size(), common);
 
-        if (!decode_chunked(e, toks, common)) {
+        jclass sink_cls = env->GetObjectClass(sink);
+        jmethodID on_token = env->GetMethodID(sink_cls, "onToken", "([B)Z");
+        if (!on_token) { llama_sampler_free(smpl); set_error("Callback inválido."); return RC_ERROR; }
+
+        if (!decode_chunked(e, toks, common, env, sink, on_token)) {
             e->cached.clear();
             llama_memory_clear(mem, true);
             set_error("Error al procesar el mensaje (posible falta de memoria). Prueba con un contexto menor.");
@@ -305,10 +324,6 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
         }
 
         // 5) Bucle de generación
-        jclass sink_cls = env->GetObjectClass(sink);
-        jmethodID on_token = env->GetMethodID(sink_cls, "onToken", "([B)Z");
-        if (!on_token) { llama_sampler_free(smpl); set_error("Callback inválido."); return RC_ERROR; }
-
         jint rc = RC_MAX_TOKENS;
         int n_pos = (int)toks.size();
         char piece[256];
@@ -437,10 +452,11 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoadState(JNIEnv *env, jobject, jlon
 
 // Fija el nº de hilos de cálculo.
 JNIEXPORT void JNICALL
-Java_com_nemochat_app_llm_NativeLlama_nativeApplyThreads(JNIEnv *, jobject, jlong handle, jint n) {
+Java_com_nemochat_app_llm_NativeLlama_nativeApplyThreads(JNIEnv *, jobject, jlong handle, jint n, jint n_batch) {
     auto *e = reinterpret_cast<Engine *>(handle);
     if (!e || n < 1) return;
-    try { llama_set_n_threads(e->ctx, n, n); } catch (...) {}
+    // n = hilos para generar (limitado por la memoria); n_batch = hilos para leer el prompt (limitado por el cálculo).
+    try { llama_set_n_threads(e->ctx, n, n_batch < n ? n : n_batch); } catch (...) {}
 }
 
 // Mide cuántos tokens por segundo da cada nº de hilos candidato (decodifica unos pocos tokens de prueba).

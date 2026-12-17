@@ -13,5 +13,6 @@ object LlmProto {
     // servicio -> app
     const val R_LOADED = 11      // rid:Int, ok:Boolean, error:String, sys:String
     const val R_TOKEN = 12       // gid:Int, t:String
+    const val R_PROGRESS = 14    // gid:Int, done:Int, total:Int (avance al leer un prompt largo)
     const val R_DONE = 13        // gid:Int, rc:Int, error:String, tokens:Int, genMs:Long, ttftMs:Long
 }

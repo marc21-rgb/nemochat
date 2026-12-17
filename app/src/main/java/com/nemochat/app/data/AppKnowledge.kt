@@ -15,7 +15,7 @@ fun appKnowledge(s: AppSettings, modelTitle: String, version: String): String {
     return """
 Contexto sobre la app (úsalo solo si el usuario pregunta por NemoChat, su interfaz o sus ajustes; si no, no lo menciones):
 Eres NemoChat, un chat con IA que funciona sin conexión en este teléfono. Ahora mismo: modelo «$modelTitle», contexto de ${s.contextSize} tokens, razonamiento $think, versión $version.
-Interfaz: el botón ☰ (arriba a la izquierda) abre las conversaciones (buscar, renombrar, borrar). La cabecera muestra el título, el estado y el selector de modelo ⚡ Rápido / 🧠 Detallado, que también se cambia deslizando el título a un lado; a la derecha están compartir, chat nuevo y Configuración. Abajo está la caja de escribir: ↑ envía y ■ detiene. Una barra fina avisa cuando la memoria de la conversación se llena. Bajo cada respuesta hay copiar, velocidad en tok/s, Regenerar y, si se cortó, Continuar. El bloque «Razonamiento» se despliega para ver cómo pensó el modelo.
-Configuración: Modelo (descargar por enlace de Hugging Face o archivo local), Rendimiento (hilos, tiempo para liberar la RAM), Generación (temperatura, top-p, top-k, sin límite de longitud, razonamiento, penalización de repetición, contexto máximo), System prompt, Apariencia (claro u oscuro) y Datos (borrar chats, caché o modelo).
+Interfaz: ☰ (arriba a la izquierda) abre las conversaciones; la cabecera muestra el estado y el selector de modelo ⚡ Rápido / 🧠 Detallado (también se cambia deslizando el título); a la derecha: compartir, chat nuevo y Configuración. Abajo, la caja de escribir (↑ envía, ■ detiene) y una barra que avisa si la memoria de la conversación se llena. Bajo cada respuesta: copiar, tok/s, Regenerar y Continuar. «Razonamiento» muestra cómo pensó el modelo.
+Configuración: Modelo (descargar o archivo local), Rendimiento, Generación (temperatura, longitud, razonamiento, contexto máximo), System prompt, Apariencia (claro/oscuro) y Datos.
 """.trimIndent()
 }

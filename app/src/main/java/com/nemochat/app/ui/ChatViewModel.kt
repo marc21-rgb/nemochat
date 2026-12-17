@@ -34,6 +34,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val a = app as App
     val settings = a.settings.flow
     val engine = a.engine
+    val prefill = engine.prefill
+    fun prewarm() = engine.prewarm()
     val models = a.models
 
     private val store = a.history
@@ -49,7 +51,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Estimación (0..1) de cuánto del contexto ocupa la conversación (≈ 3,2 caracteres por token). */
     val contextUse: StateFlow<Float> = combine(_messages, settings) { msgs, s ->
-        val chars = s.systemPrompt.length + (if (s.appAware) 1000 else 0) + msgs.filter { !it.isError }.sumOf { it.text.length + 12 }
+        val chars = s.systemPrompt.length + (if (s.appAware) 1000 else 0) + msgs.filter { !it.isError }.sumOf { maxOf(it.text.length, it.raw.length) + 12 }
         (chars / 3.2f) / s.contextSize.coerceAtLeast(1)
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, 0f)
 
@@ -147,7 +149,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 s, a.models.installed.value?.let { com.nemochat.app.data.prettyModel(it.name).first } ?: "ninguno", appVersion(a))
         } else s.systemPrompt
         // Contexto para el modelo: solo mensajes válidos (sin errores ni respuestas vacías)
-        val turns = _messages.value.filter { !it.isError && it.text.isNotBlank() }.map { it.role to it.text }
+        // Si el modelo razonó con <think>, se le repite su salida COMPLETA: así el prompt coincide con lo que ya tiene en
+        // memoria (caché) y no tiene que releer toda la conversación en cada mensaje.
+        val turns = _messages.value.filter { !it.isError && it.text.isNotBlank() }
+            .map { it.role to (if (it.role == "assistant" && it.raw.isNotEmpty()) it.raw else it.text) }
         _messages.value = _messages.value + ChatMessage(botId, "assistant", "")
         _generating.value = true
         persist() // el mensaje del usuario queda guardado aunque la app se cierre
@@ -165,6 +170,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 else {
                     autoRetries = 2   // generación correcta: el motor está sano
+                    val rawOut = sb.toString()
+                    if (rawOut.contains("<think>")) _messages.update { l -> l.map { if (it.id == botId) it.copy(raw = rawOut) else it } }
                     val rc = engine.lastRc
                     if (rc == 2 || rc == 3) _messages.update { l -> l.map { if (it.id == botId) it.copy(cut = rc) else it } }
                     engine.lastStats.value?.takeIf { it !== statsBefore }?.let { st ->
