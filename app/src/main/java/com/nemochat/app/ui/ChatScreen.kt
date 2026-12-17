@@ -189,11 +189,20 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                                         Bubble(m, typing = generating && isLast && m.role == "assistant" && m.text.isEmpty(), loadingModel = status is UiStatus.Loading)
                                         val canRegen = isLast && !generating && status is UiStatus.Ready
                                         val showFooter = m.role == "assistant" && !m.isError && m.text.isNotEmpty() && !(generating && isLast)
+                                        if (m.cut != 0 && showFooter) {
+                                            Text(
+                                                if (m.cut == 3) "⚠ Respuesta cortada: se llenó la memoria de la conversación. Sube el «Contexto máximo» en Ajustes o empieza un chat nuevo."
+                                                else "⚠ Respuesta cortada: llegó al límite de «Máx. tokens de respuesta».",
+                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                                            )
+                                        }
                                         if (showFooter || canRegen) {
                                             MessageFooter(
                                                 m = m, showCopy = showFooter,
                                                 regenLabel = if (canRegen) (if (m.role == "assistant") "Regenerar" else "Responder") else null,
                                                 onCopy = { copyMessage(m.text) }, onRegen = vm::regenerate,
+                                                onContinue = if (m.cut == 2 && canRegen) vm::continueReply else null,
                                             )
                                         }
                                     }
@@ -421,7 +430,7 @@ fun DownloadProgress(done: Long, total: Long, speed: Long, retry: Int, vm: ChatV
 
 /** Copiar (un toque), velocidad de generación y regenerar. */
 @Composable
-private fun MessageFooter(m: ChatMessage, showCopy: Boolean, regenLabel: String?, onCopy: () -> Unit, onRegen: () -> Unit) {
+private fun MessageFooter(m: ChatMessage, showCopy: Boolean, regenLabel: String?, onCopy: () -> Unit, onRegen: () -> Unit, onContinue: (() -> Unit)? = null) {
     Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (showCopy) {
             IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
@@ -431,6 +440,9 @@ private fun MessageFooter(m: ChatMessage, showCopy: Boolean, regenLabel: String?
                 Text("%.1f tok/s · %d tokens".format(m.tps, m.tokens), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             }
+        }
+        if (onContinue != null) {
+            TextButton(onClick = onContinue) { Text("Continuar") }
         }
         if (regenLabel != null) {
             TextButton(onClick = onRegen) {

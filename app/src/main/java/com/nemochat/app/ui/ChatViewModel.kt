@@ -124,6 +124,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         runGeneration()
     }
 
+    /** «Continuar»: pide al modelo que siga una respuesta que se cortó por el límite de tokens. */
+    fun continueReply() {
+        if (_generating.value || status.value !is UiStatus.Ready) return
+        _messages.value = _messages.value + ChatMessage(nextId++, "user", "Continúa exactamente donde te quedaste, sin repetir lo anterior.")
+        runGeneration()
+    }
+
     /** Genera la respuesta a partir de los mensajes actuales (el último debe ser del usuario). */
     private fun runGeneration() {
         val s = a.settings.value
@@ -149,6 +156,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 else {
                     autoRetries = 2   // generación correcta: el motor está sano
+                    val rc = engine.lastRc
+                    if (rc == 2 || rc == 3) _messages.update { l -> l.map { if (it.id == botId) it.copy(cut = rc) else it } }
                     engine.lastStats.value?.takeIf { it !== statsBefore }?.let { st ->
                         _messages.update { l -> l.map { if (it.id == botId) it.copy(tokens = st.tokens, tps = st.tokensPerSec) else it } }
                     }

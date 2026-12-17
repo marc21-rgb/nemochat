@@ -16,6 +16,8 @@ data class ChatMessage(
     val tps: Float = 0f,
     /** Razonamiento del modelo (cadena de pensamiento) separado de la respuesta; vacío si no razona. */
     val thought: String = "",
+    /** 0 = completa · 2 = cortada por el límite de tokens · 3 = cortada por el contexto lleno. */
+    val cut: Int = 0,
 )
 
 data class Conversation(val id: Long, val title: String, val updated: Long)
@@ -103,7 +105,7 @@ class HistoryStore(context: Context) {
             val arr = JSONArray()
             list.forEach {
                 arr.put(JSONObject().put("id", it.id).put("role", it.role).put("text", it.text)
-                    .put("err", it.isError).put("t", it.time).put("tok", it.tokens).put("tps", it.tps.toDouble()).put("th", it.thought))
+                    .put("err", it.isError).put("t", it.time).put("tok", it.tokens).put("tps", it.tps.toDouble()).put("th", it.thought).put("cut", it.cut))
             }
             atomicWrite(chatFile(id), arr.toString())
 
@@ -130,7 +132,7 @@ class HistoryStore(context: Context) {
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
             ChatMessage(o.getLong("id"), o.getString("role"), o.getString("text"), o.optBoolean("err"), o.optLong("t"),
-                o.optInt("tok"), o.optDouble("tps", 0.0).toFloat(), o.optString("th", ""))
+                o.optInt("tok"), o.optDouble("tps", 0.0).toFloat(), o.optString("th", ""), o.optInt("cut", 0))
         }
     }
 

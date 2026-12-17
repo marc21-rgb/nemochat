@@ -36,7 +36,7 @@ data class AppSettings(
     val repeatPenalty: Float = 1.0f,
     /** Minutos sin uso tras los que el modelo sale de la RAM (0 = nunca). */
     val idleMinutes: Int = 30,
-    val contextSize: Int = 4096,
+    val contextSize: Int = 8192,
     /** Hilos de CPU para la inferencia; 0 = automático. */
     val threads: Int = 0,
     /** Se incrementa para forzar un nuevo autoajuste de hilos. */
@@ -65,6 +65,12 @@ class SettingsStore(context: Context) {
 
     private fun read(): AppSettings {
         val d = AppSettings()
+        // 4096 era el valor por defecto antiguo y se quedaba corto con textos largos: se sube una sola vez a 8192.
+        if (!sp.getBoolean("ctx8kDone", false)) {
+            val e = sp.edit().putBoolean("ctx8kDone", true)
+            if (sp.getInt("contextSize", 8192) == 4096) e.putInt("contextSize", 8192)
+            e.apply()
+        }
         return try {
             AppSettings(
                 temperature = sp.getFloat("temperature", d.temperature),

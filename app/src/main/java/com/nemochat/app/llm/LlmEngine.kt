@@ -49,6 +49,9 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
     /** Instrucciones de CPU que usa el motor (para comprobar que se aprovecha el procesador). */
     val systemInfo: StateFlow<String> = _systemInfo.asStateFlow()
 
+    /** Cómo terminó la última generación: 0 fin, 1 detenida, 2 límite de tokens, 3 contexto lleno. */
+    @Volatile var lastRc: Int = 0
+        private set
     private val _stats = MutableStateFlow<GenStats?>(null)
     /** Estadísticas de la última generación terminada con éxito. */
     val lastStats: StateFlow<GenStats?> = _stats.asStateFlow()
@@ -293,6 +296,7 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
                 active = null
                 val tokens = d.getInt("tokens"); val ms = d.getLong("genMs")
                 if (tokens > 1 && ms > 0) _stats.value = GenStats(tokens, (tokens - 1) * 1000f / ms, d.getLong("ttftMs"))
+                lastRc = d.getInt("rc")
                 when (d.getInt("rc")) {
                     -2 -> a.close(EngineException("Tu mensaje es demasiado largo para el contexto actual. Acórtalo o aumenta el «Contexto máximo» en Configuración."))
                     -1 -> a.close(EngineException(d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."))
