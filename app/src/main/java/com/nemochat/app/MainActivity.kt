@@ -37,6 +37,12 @@ class MainActivity : ComponentActivity() {
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* opcional: la app funciona sin él */ }
 
+    override fun onStop() {
+        super.onStop()
+        // Al salir de la app, guarda en disco la memoria de la conversación (se hace en el proceso del motor).
+        try { (application as App).engine.saveState() } catch (_: Throwable) {}
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -47,9 +53,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
             var showSettings by rememberSaveable { mutableStateOf(false) }
-            LaunchedEffect(settings.turbo) {
-                try { window.setSustainedPerformanceMode(settings.turbo) } catch (_: Throwable) {}
-            }
             var crash by remember { mutableStateOf((application as App).lastCrash()) }
             NemoTheme(settings.themeMode) {
                 crash?.let { log ->

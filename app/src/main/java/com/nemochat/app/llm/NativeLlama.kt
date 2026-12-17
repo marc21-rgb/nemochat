@@ -28,9 +28,11 @@ object NativeLlama {
         }
     }
 
-    /** @param libDir carpeta con las variantes de CPU; @param cpus núcleos rápidos; @param pin fijar los hilos a ellos. */
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, libDir: String, cpus: IntArray, pin: Boolean, gpu: Boolean, turbo: Boolean): Long
+    /** @param libDir carpeta con las variantes de CPU (.so). */
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, libDir: String): Long
     external fun nativeSystemInfo(): String
+    external fun nativeSaveState(handle: Long, path: String): Boolean
+    external fun nativeLoadState(handle: Long, path: String): Boolean
     external fun nativeApplyThreads(handle: Long, n: Int)
     external fun nativeTune(handle: Long, candidates: IntArray): FloatArray
     external fun nativeGenerate(

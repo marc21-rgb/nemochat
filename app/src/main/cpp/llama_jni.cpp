@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -54,10 +55,6 @@ struct Engine {
     // Permite reutilizar el prefijo común entre turnos y no reprocesar toda la conversación.
     std::vector<llama_token> cached;
     // Grupo de hilos propio (prioridad alta, espera activa y, si se puede, fijado a los núcleos rápidos).
-    bool turbo = false;
-    ggml_backend_dev_t cpu_dev = nullptr;
-    ggml_threadpool_t threadpool = nullptr;
-    void (*threadpool_free)(ggml_threadpool_t) = nullptr;
 };
 
 using Msgs = std::vector<std::pair<std::string, std::string>>;
@@ -156,13 +153,11 @@ bool decode_chunked(Engine *e, const std::vector<llama_token> &toks, size_t from
 
 }  // namespace
 
-static std::string g_gpu;
-
 extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint n_ctx, jint n_threads,
-                                                 jstring jlib_dir, jintArray jcpus, jboolean pin, jboolean gpu, jboolean turbo) {
+                                                 jstring jlib_dir) {
     try {
         // Carga las variantes de CPU (.so) y elige la mejor para este procesador; después inicia llama.
         static std::once_flag once;
@@ -181,25 +176,6 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
         llama_model_params mp = llama_model_default_params();
         // La carga por mmap (pesos paginados desde disco, menos RAM residente) es el modo por defecto.
         mp.n_gpu_layers = 0;
-        g_gpu = "";
-        if (gpu) {
-            // Aceleración GPU opcional (Vulkan). La librería va aparte y solo se carga si el usuario lo pide.
-            static bool tried = false;
-            if (!tried) {
-                tried = true;
-                if (!lib_dir.empty()) ggml_backend_load((lib_dir + "/libnemo-gpu-vulkan.so").c_str());
-            }
-            ggml_backend_dev_t gd = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
-            if (!gd) gd = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
-            if (gd) {
-                mp.n_gpu_layers = 999;
-                const char *dn = ggml_backend_dev_description(gd);
-                g_gpu = dn ? dn : "GPU";
-            } else {
-                g_gpu = "no disponible";
-            }
-        }
-
         llama_model *model = llama_model_load_from_file(path.c_str(), mp);
         if (!model) {
             set_error("No se pudo cargar el modelo. El archivo puede estar dañado, incompleto o usar una "
@@ -228,9 +204,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeLoad(JNIEnv *env, jobject, jstring j
         e->vocab = llama_model_get_vocab(model);
         e->n_ctx = (int)llama_n_ctx(ctx);
 
-        e->turbo = turbo;
-        e->cpu_dev = cpu_dev;
-        LOGI("Modelo cargado. n_ctx=%d threads=%d pin=%d pool=%d", e->n_ctx, n_threads, (int)pin, e->threadpool != nullptr);
+        LOGI("Modelo cargado. n_ctx=%d threads=%d", e->n_ctx, n_threads);
         return reinterpret_cast<jlong>(e);
     } catch (const std::exception &ex) {
         set_error(std::string("Error al cargar el modelo: ") + ex.what());
@@ -371,34 +345,54 @@ Java_com_nemochat_app_llm_NativeLlama_nativeStop(JNIEnv *, jobject, jlong handle
     if (auto *e = reinterpret_cast<Engine *>(handle)) e->stop.store(true);
 }
 
-// Fija el nº de hilos. En modo Turbo crea además un grupo de hilos con prioridad alta y espera activa.
+// Guarda en disco la memoria (caché KV) de la conversación actual junto con sus tokens.
+JNIEXPORT jboolean JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeSaveState(JNIEnv *env, jobject, jlong handle, jstring jpath) {
+    auto *e = reinterpret_cast<Engine *>(handle);
+    if (!e || !e->ctx || e->cached.size() < 16) return JNI_FALSE;
+    try {
+        std::string path = jstr(env, jpath);
+        std::string tmp = path + ".tmp";
+        size_t n = llama_state_seq_save_file(e->ctx, tmp.c_str(), 0, e->cached.data(), e->cached.size());
+        if (n == 0) { std::remove(tmp.c_str()); return JNI_FALSE; }
+        std::remove(path.c_str());
+        return std::rename(tmp.c_str(), path.c_str()) == 0 ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {}
+    return JNI_FALSE;
+}
+
+// Recupera del disco la memoria de una conversación. Si falla, deja la caché vacía (nunca a medias).
+JNIEXPORT jboolean JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeLoadState(JNIEnv *env, jobject, jlong handle, jstring jpath) {
+    auto *e = reinterpret_cast<Engine *>(handle);
+    if (!e || !e->ctx) return JNI_FALSE;
+    try {
+        llama_memory_clear(llama_get_memory(e->ctx), true);
+        e->cached.clear();
+        std::string path = jstr(env, jpath);
+        std::vector<llama_token> toks((size_t)e->n_ctx);
+        size_t n = 0;
+        size_t r = llama_state_seq_load_file(e->ctx, path.c_str(), 0, toks.data(), toks.size(), &n);
+        if (r == 0 || n == 0 || n > toks.size()) {
+            llama_memory_clear(llama_get_memory(e->ctx), true);
+            return JNI_FALSE;
+        }
+        toks.resize(n);
+        e->cached = std::move(toks);
+        LOGI("Memoria de conversación recuperada del disco: %zu tokens", n);
+        return JNI_TRUE;
+    } catch (...) {
+        try { llama_memory_clear(llama_get_memory(e->ctx), true); e->cached.clear(); } catch (...) {}
+    }
+    return JNI_FALSE;
+}
+
+// Fija el nº de hilos de cálculo.
 JNIEXPORT void JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeApplyThreads(JNIEnv *, jobject, jlong handle, jint n) {
     auto *e = reinterpret_cast<Engine *>(handle);
     if (!e || n < 1) return;
-    try {
-        if (e->threadpool) {
-            llama_attach_threadpool(e->ctx, nullptr, nullptr);
-            if (e->threadpool_free) e->threadpool_free(e->threadpool);
-            e->threadpool = nullptr;
-        }
-        llama_set_n_threads(e->ctx, n, n);
-        if (e->turbo && e->cpu_dev) {
-            ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(e->cpu_dev);
-            auto tp_new = (ggml_threadpool_t (*)(struct ggml_threadpool_params *))
-                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new");
-            auto tp_free = (void (*)(ggml_threadpool_t))
-                    ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free");
-            if (tp_new && tp_free) {
-                ggml_threadpool_params tp = ggml_threadpool_params_default(n);
-                tp.prio = GGML_SCHED_PRIO_HIGH;
-                tp.poll = 100;
-                e->threadpool = tp_new(&tp);
-                e->threadpool_free = tp_free;
-                if (e->threadpool) llama_attach_threadpool(e->ctx, e->threadpool, e->threadpool);
-            }
-        }
-    } catch (...) {}
+    try { llama_set_n_threads(e->ctx, n, n); } catch (...) {}
 }
 
 // Mide cuántos tokens por segundo da cada nº de hilos candidato (decodifica unos pocos tokens de prueba).
@@ -448,7 +442,6 @@ Java_com_nemochat_app_llm_NativeLlama_nativeFree(JNIEnv *, jobject, jlong handle
     if (!e) return;
     try {
         if (e->ctx) llama_free(e->ctx);
-        if (e->threadpool && e->threadpool_free) e->threadpool_free(e->threadpool);
         if (e->model) llama_model_free(e->model);
     } catch (...) {}
     delete e;
@@ -459,7 +452,6 @@ JNIEXPORT jstring JNICALL
 Java_com_nemochat_app_llm_NativeLlama_nativeSystemInfo(JNIEnv *env, jobject) {
     std::string s;
     try { const char *c = llama_print_system_info(); s = c ? c : ""; } catch (...) {}
-    if (!g_gpu.empty()) s = "GPU: " + g_gpu + " | " + s;
     return env->NewStringUTF(s.c_str());
 }
 

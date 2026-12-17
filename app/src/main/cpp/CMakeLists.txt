@@ -31,43 +31,6 @@ set(LLAMA_CURL           OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP          OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          OFF CACHE BOOL "" FORCE)   # sin -march=native (compilamos en x86 para ARM)
 
-# GPU opcional (Vulkan): se compila como librería aparte (libnemo-gpu-vulkan.so) que solo se carga si el
-# usuario activa la casilla en Configuración. Necesita glslc (viene en el NDK) y las cabeceras SPIRV.
-option(NEMO_GPU "Compilar el backend de GPU (Vulkan)" ON)
-if(NEMO_GPU)
-    set(_glslc "${ANDROID_NDK}/shader-tools/linux-x86_64/glslc")
-    if(EXISTS "${_glslc}")
-        set(Vulkan_GLSLC_EXECUTABLE "${_glslc}" CACHE FILEPATH "" FORCE)
-        set(GGML_VULKAN ON CACHE BOOL "" FORCE)
-        # El NDK trae vulkan.h pero no vulkan.hpp: se descargan las cabeceras oficiales completas.
-        include(FetchContent)
-        FetchContent_Declare(vk_headers GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
-            GIT_TAG main GIT_SHALLOW TRUE)
-        FetchContent_GetProperties(vk_headers)
-        if(NOT vk_headers_POPULATED)
-            FetchContent_Populate(vk_headers)
-        endif()
-        include_directories(BEFORE "${vk_headers_SOURCE_DIR}/include")
-        FetchContent_Declare(spv_headers GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
-            GIT_TAG main GIT_SHALLOW TRUE)
-        FetchContent_GetProperties(spv_headers)
-        if(NOT spv_headers_POPULATED)
-            FetchContent_Populate(spv_headers)
-        endif()
-        include_directories(BEFORE "${spv_headers_SOURCE_DIR}/include")
-        # Al compilar para Android CMake solo busca paquetes en el NDK; dejamos que mire también en el sistema.
-        set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
-        foreach(_d /usr/share/cmake/SPIRV-Headers /usr/lib/cmake/SPIRV-Headers /usr/share/cmake/spirv-headers)
-            if(EXISTS "${_d}/SPIRV-HeadersConfig.cmake")
-                set(SPIRV-Headers_DIR "${_d}" CACHE PATH "" FORCE)
-            endif()
-        endforeach()
-        message(STATUS "NemoChat: backend Vulkan activado (${_glslc})")
-    else()
-        message(WARNING "NemoChat: no se encontró glslc; se compila sin GPU")
-    endif()
-endif()
-
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/CMakeLists.txt")
     add_subdirectory(llama.cpp llama_build EXCLUDE_FROM_ALL)
 else()
@@ -83,9 +46,3 @@ add_library(nemo_jni SHARED llama_jni.cpp)
 find_library(log-lib log)
 target_link_libraries(nemo_jni PRIVATE llama ${log-lib})
 target_compile_options(nemo_jni PRIVATE -O3 -fvisibility=hidden)
-
-if(TARGET ggml-vulkan)
-    # Nombre distinto para que ggml_backend_load_all_from_path NO lo cargue solo.
-    set_target_properties(ggml-vulkan PROPERTIES OUTPUT_NAME "nemo-gpu-vulkan")
-    add_dependencies(nemo_jni ggml-vulkan)
-endif()

@@ -62,8 +62,25 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
     }
 
     // Scroll suave al final cuando llegan mensajes o tokens nuevos
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    // Seguir la respuesta solo mientras el usuario no haya subido a leer. Si arrastras hacia arriba se deja de
+    // seguir; vuelve a seguir al llegar abajo, al enviar un mensaje o al pulsar el botón de bajar.
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect {
+            when (it) {
+                is androidx.compose.foundation.interaction.DragInteraction.Start -> follow = false
+                is androidx.compose.foundation.interaction.DragInteraction.Stop,
+                is androidx.compose.foundation.interaction.DragInteraction.Cancel -> if (!listState.canScrollForward) follow = true
+                else -> {}
+            }
+        }
+    }
+    LaunchedEffect(messages.size) {
+        follow = true
+        if (messages.isNotEmpty()) { listState.scrollToItem(messages.size - 1); listState.scrollBy(100_000f) }
+    }
+    LaunchedEffect(messages.lastOrNull()?.text?.length) {
+        if (follow && messages.isNotEmpty()) listState.scrollBy(100_000f)   // al final del mensaje, no a su principio
     }
     BackHandler(drawerState.isOpen) { scope.launch { drawerState.close() } }
 
@@ -82,6 +99,15 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
     ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (messages.isNotEmpty() && !follow && listState.canScrollForward) {
+                    SmallFloatingActionButton(
+                        onClick = { follow = true; scope.launch { listState.scrollBy(100_000f) } },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) { Icon(Icons.Default.ArrowDownward, "Ir al final") }
+                }
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -96,11 +122,6 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                         }
                     },
                     actions = {
-                        val turbo by vm.settings.collectAsStateWithLifecycle()
-                        IconButton(onClick = { vm.updateSettings { it.copy(turbo = !it.turbo) } }) {
-                            Icon(Icons.Default.Bolt, "Modo Turbo",
-                                tint = if (turbo.turbo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         IconButton(onClick = vm::newChat, enabled = messages.isNotEmpty()) { Icon(Icons.Default.Add, "Nuevo chat") }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Configuración") }
                     },

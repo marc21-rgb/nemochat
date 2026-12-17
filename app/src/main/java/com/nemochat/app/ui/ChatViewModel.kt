@@ -73,17 +73,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             combine(
                 models.installed,
                 settings.map { it.contextSize }.distinctUntilChanged(),
-                settings.map { Triple(it.threads, it.gpu, it.turbo) }.distinctUntilChanged(),
+                settings.map { it.threads to it.tuneEpoch }.distinctUntilChanged(),
             ) { f, c, t -> Triple(f, c, t) }
                 .collectLatest { (f, c, t) ->
                     stop()
-                    if (f != null) engine.load(f, c, t.first, t.second, t.third) else engine.unload()
+                    if (f != null) engine.load(f, c, t.first, t.second) else engine.unload()
                 }
-        }
-        viewModelScope.launch {
-            engine.gpuCrashed.collect { c ->
-                if (c) { engine.ackGpuCrash(); a.settings.update { it.copy(gpu = false) } }
-            }
         }
         // Si el proceso del motor muere (p. ej. por memoria), se recarga solo (máx. 2 veces seguidas).
         viewModelScope.launch {
@@ -91,7 +86,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (st is EngineState.Error && st.canAutoRetry && autoRetries > 0) {
                     autoRetries--
                     delay(1500)
-                    models.installed.value?.let { engine.load(it, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.gpu, a.settings.value.turbo) }
+                    models.installed.value?.let { engine.load(it, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.tuneEpoch) }
                 }
             }
         }
@@ -143,7 +138,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val sb = StringBuilder()
             val statsBefore = engine.lastStats.value
             try {
-                engine.generate(s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens))
+                engine.generate(chatId, s.systemPrompt, turns, GenParams(s.temperature, s.topP, s.topK, s.maxTokens))
                     .collect { chunk -> sb.append(chunk); replace(botId, cleanModelText(sb.toString()), false) }
                 if (cleanModelText(sb.toString()).isBlank()) replace(botId, "(El modelo no generó respuesta. Prueba a reformular el mensaje.)", true)
                 else {
@@ -200,7 +195,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (st is UiStatus.Error && !st.fromDownload) {
             val f = models.installed.value ?: return
             autoRetries = 2
-            viewModelScope.launch { engine.load(f, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.gpu, a.settings.value.turbo) }
+            viewModelScope.launch { engine.load(f, a.settings.value.contextSize, a.settings.value.threads, a.settings.value.tuneEpoch) }
         } else {
             models.clearError()
             models.startDownload(a.settings.value.modelUrl)
@@ -266,6 +261,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val wasActive = id == _activeId.value
             if (wasActive) stopAndJoin()
             store.delete(id)
+            engine.deleteState(id)
             if (wasActive) switchTo(store.list().firstOrNull()?.id ?: store.create().id)
             else _conversations.value = store.list()
         }
@@ -276,6 +272,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             stopAndJoin()
             store.deleteAll()
+            engine.deleteAllStates()
             switchTo(store.create().id)
         }
     }

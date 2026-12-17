@@ -55,10 +55,6 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 am.getMemoryInfo(mi)
                 Text("Versión de la app: " + appVersion(androidx.compose.ui.platform.LocalContext.current),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (sysInfo.isNotBlank()) {
-                    Text("Motor: " + sysInfo.replace(Regex("\\s+"), " ").trim(),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 Text("Memoria del dispositivo: ${formatBytes(mi.totalMem)} totales · ${formatBytes(mi.availMem)} libres",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when (val d = download) {
@@ -89,6 +85,28 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             }
 
             // ------------------------------------------------ Generación
+            // ------------------------------------------------ Rendimiento
+            Section("Rendimiento") {
+                if (sysInfo.isNotBlank()) {
+                    Text("Motor: " + sysInfo.replace(Regex("\\s+"), " ").trim(),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text("Se mostrará cuando el modelo esté cargado.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("La velocidad de un modelo grande la limita la memoria del móvil, no la CPU. La app elige sola el nº de hilos " +
+                    "más rápido de tu móvil (se mide al cargar el modelo por primera vez).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = { vm.updateSettings { it.copy(threads = 0, tuneEpoch = it.tuneEpoch + 1) } }) {
+                    Icon(Icons.Default.Speed, null); Spacer(Modifier.width(8.dp)); Text("Volver a medir la velocidad")
+                }
+                var kv by remember { mutableStateOf(vm.engine.stateBytes()) }
+                Text("Memoria de conversaciones guardada en disco: ${formatBytes(kv)}. Sirve para retomar un chat largo sin " +
+                    "volver a leerlo entero (más rápida la primera respuesta tras el reposo o al cambiar de chat).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (kv > 0) TextButton(onClick = { vm.engine.deleteAllStates(); kv = vm.engine.stateBytes() }) { Text("Liberar ese espacio") }
+            }
+
             Section("Generación") {
                 SliderRow("Temperatura", "%.2f".format(s.temperature), s.temperature, 0f..2f, 39,
                     "Más alta = más creativo; 0 = determinista") { v -> vm.updateSettings { it.copy(temperature = (v * 20).toInt() / 20f) } }
@@ -102,26 +120,6 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 SliderRow("Hilos de CPU", if (s.threads == 0) "automático" else "${s.threads}", s.threads.toFloat(), 0f..8f, 7,
                     "Automático usa solo los núcleos rápidos de tu procesador (lo mejor en casi todos los móviles). Si pruebas un número, mira los tok/s. Cambiarlo recarga el modelo.") { v ->
                     vm.updateSettings { it.copy(threads = v.toInt()) }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Checkbox(checked = s.gpu, onCheckedChange = { v -> vm.updateSettings { it.copy(gpu = v) } })
-                    Column(Modifier.weight(1f)) {
-                        Text("Aceleración por GPU (experimental)", style = MaterialTheme.typography.titleSmall)
-                        Text("Usa la GPU (Vulkan) junto con la CPU. Puede ir más rápido o más lento según tu móvil: " +
-                            "compara los tok/s. Si falla, se desactiva sola. Recarga el modelo.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Checkbox(checked = s.turbo, onCheckedChange = { v -> vm.updateSettings { it.copy(turbo = v) } })
-                    Column(Modifier.weight(1f)) {
-                        Text("Modo Turbo ⚡", style = MaterialTheme.typography.titleSmall)
-                        Text("Máxima prioridad, hilos en espera activa, rendimiento sostenido sin que el móvil baje la velocidad " +
-                            "y CPU despierta mientras responde. Gasta más batería y calienta más. También está en el rayo de la barra superior.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
 
                 Text("Contexto máximo", style = MaterialTheme.typography.titleSmall)

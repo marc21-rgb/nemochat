@@ -76,13 +76,54 @@ class LlmEngine(context: Context) {
 
     // ------------------------------------------------------------------ API pública
 
-    private val guard = ctx.getSharedPreferences("gpu_guard", Context.MODE_PRIVATE)
-    private val _gpuCrashed = MutableStateFlow(false)
-    /** true si la GPU hizo fallar el motor: la app la desactiva sola. */
-    val gpuCrashed: StateFlow<Boolean> = _gpuCrashed.asStateFlow()
-    fun ackGpuCrash() { _gpuCrashed.value = false }
+    // --- Memoria de conversación en disco (caché KV) ---
+    // Sin esto, tras el reposo, al cambiar de chat o al reiniciar, el móvil tiene que volver a leer TODA la
+    // conversación antes de contestar. Guardada en disco, se recupera en poco tiempo.
+    @Volatile private var cacheOwner: Long? = null
+    @Volatile private var cacheDirty = false
+    private val kvDir get() = File(ctx.cacheDir, "kv")
 
-    private data class LoadArgs(val file: File, val nCtx: Int, val threads: Int, val gpu: Boolean, val turbo: Boolean)
+    private fun stateFile(conv: Long): File? {
+        val a = lastArgs ?: return null
+        val key = (a.file.name + "|" + a.nCtx).hashCode().toUInt().toString(16)
+        return File(kvDir, "kv_${conv}_$key.bin")
+    }
+
+    private fun sendState(what: Int, f: File) {
+        service?.let {
+            try { it.send(Message.obtain(null, what).also { m -> m.data = Bundle().apply { putString("path", f.absolutePath) } }) }
+            catch (_: Exception) {}
+        }
+    }
+
+    /** Guarda en disco la memoria de la conversación actual (si ha cambiado y hay espacio). */
+    fun saveState() {
+        val o = cacheOwner ?: return
+        if (!cacheDirty || _state.value !is EngineState.Ready) return
+        val f = stateFile(o) ?: return
+        try {
+            f.parentFile?.mkdirs()
+            if ((f.parentFile?.usableSpace ?: 0L) < 1_500_000_000L) return      // no llenar el almacenamiento
+            kvDir.listFiles()?.filter { it != f }?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+            sendState(LlmProto.MSG_SAVE_STATE, f)
+            cacheDirty = false
+        } catch (_: Exception) {}
+    }
+
+    fun deleteState(conv: Long) {
+        try { kvDir.listFiles { x -> x.name.startsWith("kv_${conv}_") }?.forEach { it.delete() } } catch (_: Exception) {}
+        if (cacheOwner == conv) { cacheOwner = null; cacheDirty = false }
+    }
+
+    fun deleteAllStates() {
+        try { kvDir.deleteRecursively() } catch (_: Exception) {}
+        cacheOwner = null; cacheDirty = false
+    }
+
+    /** Espacio que ocupan las memorias de conversación guardadas. */
+    fun stateBytes(): Long = try { kvDir.listFiles()?.sumOf { it.length() } ?: 0L } catch (_: Exception) { 0L }
+
+    private data class LoadArgs(val file: File, val nCtx: Int, val threads: Int, val epoch: Int)
     @Volatile private var lastArgs: LoadArgs? = null
     @Volatile private var lastActivity = System.currentTimeMillis()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -101,6 +142,8 @@ class LlmEngine(context: Context) {
 
     private suspend fun sleep(name: String) = mutex.withLock {
         if (_state.value !is EngineState.Ready || active != null) return@withLock
+        saveState()
+        cacheOwner = null
         service?.let { try { it.send(Message.obtain(null, LlmProto.MSG_UNLOAD)) } catch (_: Exception) {} }
         _state.value = EngineState.Sleeping(name)
     }
@@ -110,22 +153,15 @@ class LlmEngine(context: Context) {
         lastActivity = System.currentTimeMillis()
         if (_state.value !is EngineState.Sleeping) return
         val a = lastArgs ?: throw EngineException("No se pudo reactivar el modelo. Pulsa «Reintentar».")
-        load(a.file, a.nCtx, a.threads, a.gpu, a.turbo)
+        load(a.file, a.nCtx, a.threads, a.epoch)
         val st = _state.value
         if (st is EngineState.Error) throw EngineException(st.message)
     }
 
-    suspend fun load(file: File, nCtx: Int, threads: Int, gpuWanted: Boolean = false, turbo: Boolean = false) = mutex.withLock {
+    suspend fun load(file: File, nCtx: Int, threads: Int, tuneEpoch: Int = 0) = mutex.withLock {
         lastActivity = System.currentTimeMillis()
-        lastArgs = LoadArgs(file, nCtx, threads, gpuWanted, turbo)
-        var gpu = gpuWanted
-        // Si la carga anterior con GPU no terminó (el proceso murió), se desactiva para no entrar en bucle.
-        if (gpu && guard.getBoolean("pending", false)) {
-            guard.edit().putBoolean("pending", false).apply()
-            _gpuCrashed.value = true
-            gpu = false
-        }
-        if (gpu) guard.edit().putBoolean("pending", true).commit()
+        cacheOwner = null; cacheDirty = false
+        lastArgs = LoadArgs(file, nCtx, threads, tuneEpoch)
         _state.value = EngineState.Loading
         try {
             // Recarga (p. ej. al cambiar los hilos): primero se libera el modelo anterior. Si no, su memoria
@@ -148,12 +184,11 @@ class LlmEngine(context: Context) {
                     putString("path", file.absolutePath); putInt("nCtx", nCtx)
                     putInt("threads", useThreads); putInt("rid", rid)
                     putString("libDir", ctx.applicationInfo.nativeLibraryDir)
-                    putIntArray("cpus", fast); putBoolean("pin", auto); putBoolean("gpu", gpu); putBoolean("turbo", turbo)  // «pin» = hilos en automático
+                    putBoolean("auto", auto); putInt("epoch", tuneEpoch)
                 }
             })
             val r = waiter.await()
             if (r.getBoolean("ok")) {
-                guard.edit().putBoolean("pending", false).apply()
                 _systemInfo.value = r.getString("sys").orEmpty()
                 _state.value = EngineState.Ready(file.name)
             }
@@ -183,10 +218,24 @@ class LlmEngine(context: Context) {
      * Cancelar el Flow detiene la generación.
      * @param turns pares (rol, texto) con rol "user" o "assistant", en orden cronológico.
      */
-    fun generate(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = flow {
+    fun generate(convId: Long, system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = flow {
         wake()
-        emitAll(generateNow(system, turns, p))
-        lastActivity = System.currentTimeMillis()
+        if (cacheOwner != convId) {          // otra conversación: guarda la anterior y recupera la de esta
+            saveState()
+            restoreState(convId)
+            cacheOwner = convId; cacheDirty = false
+        }
+        try {
+            emitAll(generateNow(system, turns, p))
+        } finally {
+            cacheDirty = true
+            lastActivity = System.currentTimeMillis()
+        }
+    }
+
+    private fun restoreState(conv: Long) {
+        val f = stateFile(conv) ?: return
+        if (f.exists()) sendState(LlmProto.MSG_LOAD_STATE, f)
     }
 
     private fun generateNow(system: String, turns: List<Pair<String, String>>, p: GenParams): Flow<String> = callbackFlow {
@@ -244,15 +293,7 @@ class LlmEngine(context: Context) {
                 if (tokens > 1 && ms > 0) _stats.value = GenStats(tokens, (tokens - 1) * 1000f / ms, d.getLong("ttftMs"))
                 when (d.getInt("rc")) {
                     -2 -> a.close(EngineException("Tu mensaje es demasiado largo para el contexto actual. Acórtalo o aumenta el «Contexto máximo» en Configuración."))
-                    -1 -> {
-                        val err = d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."
-                        if (lastArgs?.gpu == true && (err.contains("vk::") || err.contains("Vulkan", true))) {
-                            // La GPU de este móvil no puede ejecutar el modelo: se apaga la opción y se recarga con la CPU.
-                            _gpuCrashed.value = true
-                            a.close(EngineException("La GPU de tu móvil no es compatible con este modelo ($err). " +
-                                "He desactivado la aceleración por GPU y recargo con la CPU; pulsa «Regenerar»."))
-                        } else a.close(EngineException(err))
-                    }
+                    -1 -> a.close(EngineException(d.getString("error").takeUnless { it.isNullOrBlank() } ?: "Error durante la generación."))
                     else -> a.close() // 0 fin, 1 detenido, 2 máx. tokens, 3 contexto lleno: se entrega lo generado
                 }
             }
@@ -263,6 +304,7 @@ class LlmEngine(context: Context) {
     private fun died() {
         val st = _state.value
         service = null
+        cacheOwner = null
         try { ctx.unbindService(conn) } catch (_: Exception) {}
         val e = EngineException(DIED_MESSAGE)
         bindWaiter?.completeExceptionally(e); bindWaiter = null
