@@ -1,5 +1,6 @@
 package com.nemochat.app.llm
 
+import java.io.File
 import android.app.Service
 import android.content.Intent
 import android.os.*
@@ -69,6 +70,7 @@ class LlmService : Service() {
             if (!NativeLlama.ensureLoaded()) {
                 return fail("No se pudo cargar el motor de IA nativo (${NativeLlama.loadError ?: "desconocido"}). ¿Tu dispositivo es ARM de 64 bits?")
             }
+            try { NativeLlama.nativeSetLogFile(File(filesDir, "native_err.txt").path) } catch (_: Throwable) {}
             val h = NativeLlama.nativeLoad(
                 d.getString("path").orEmpty(), d.getInt("nCtx"), d.getInt("threads"),
                 d.getString("libDir").orEmpty(),

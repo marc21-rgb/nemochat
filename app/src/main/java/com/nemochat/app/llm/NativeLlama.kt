@@ -31,6 +31,7 @@ object NativeLlama {
     /** @param libDir carpeta con las variantes de CPU (.so). */
     external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, libDir: String): Long
     external fun nativeSystemInfo(): String
+    external fun nativeSetLogFile(path: String)
     external fun nativeSaveState(handle: Long, path: String): Boolean
     external fun nativeLoadState(handle: Long, path: String): Boolean
     external fun nativeApplyThreads(handle: Long, n: Int)

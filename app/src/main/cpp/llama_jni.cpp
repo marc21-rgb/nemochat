@@ -8,6 +8,9 @@
 //    (un carácter puede venir partido entre tokens y NewStringUTF lo rompería).
 #include <jni.h>
 #include <android/log.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <thread>
 
 #include <algorithm>
 #include <atomic>
@@ -449,6 +452,31 @@ Java_com_nemochat_app_llm_NativeLlama_nativeFree(JNIEnv *, jobject, jlong handle
         if (e->model) llama_model_free(e->model);
     } catch (...) {}
     delete e;
+}
+
+// Redirige stderr (donde llama.cpp/ggml escriben sus avisos y los GGML_ASSERT antes de abortar)
+// a un archivo, para poder mostrar el motivo real si el proceso muere por un fallo nativo.
+JNIEXPORT void JNICALL
+Java_com_nemochat_app_llm_NativeLlama_nativeSetLogFile(JNIEnv *env, jobject, jstring jpath) {
+    try {
+        static std::once_flag once;
+        std::string path = jstr(env, jpath);
+        std::call_once(once, [&] {
+            int fds[2];
+            if (pipe(fds) != 0) return;
+            dup2(fds[1], 2);
+            int rd = fds[0];
+            std::thread([rd, path] {
+                FILE *f = fopen(path.c_str(), "w");
+                char buf[1024];
+                ssize_t n;
+                while ((n = read(rd, buf, sizeof(buf))) > 0) {
+                    if (f) { fwrite(buf, 1, (size_t)n, f); fflush(f); if (ftell(f) > 200000) { fclose(f); f = fopen(path.c_str(), "w"); } }
+                    __android_log_write(ANDROID_LOG_WARN, "NemoStderr", std::string(buf, (size_t)n).c_str());
+                }
+            }).detach();
+        });
+    } catch (...) {}
 }
 
 // Descripción de las instrucciones de CPU que está usando el motor (NEON, DOTPROD, MATMUL_INT8…).

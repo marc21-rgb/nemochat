@@ -1,6 +1,7 @@
 package com.nemochat.app.llm
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -307,13 +308,62 @@ class LlmEngine(context: Context, private val idleMs: () -> Long = { 30 * 60_000
         service = null
         cacheOwner = null
         try { ctx.unbindService(conn) } catch (_: Exception) {}
-        val e = EngineException(DIED_MESSAGE)
-        bindWaiter?.completeExceptionally(e); bindWaiter = null
-        loadWaiter?.completeExceptionally(e); loadWaiter = null
-        active?.close(e); active = null
-        if (st is EngineState.Ready || st is EngineState.Loading) {
-            _state.value = EngineState.Error(DIED_MESSAGE, canAutoRetry = st is EngineState.Ready)
+        val bw = bindWaiter; bindWaiter = null
+        val lw = loadWaiter; loadWaiter = null
+        val act = active; active = null
+        scope.launch {
+            delay(700)   // Android tarda un instante en registrar por qué murió el proceso
+            val msg = DIED_MESSAGE + deathDetail()
+            val e = EngineException(msg)
+            bw?.completeExceptionally(e); lw?.completeExceptionally(e); act?.close(e)
+            if (st is EngineState.Ready || st is EngineState.Loading) {
+                _state.value = EngineState.Error(msg, canAutoRetry = st is EngineState.Ready)
+            }
         }
+    }
+
+    /**
+     * Motivo técnico de la muerte del motor: lo que Android dice (memoria, fallo nativo…) y las últimas
+     * líneas que escribió llama.cpp antes de caer. Así se puede saber la causa sin ordenador.
+     */
+    private fun deathDetail(): String {
+        val sb = StringBuilder()
+        try {
+            val am = ctx.getSystemService(ActivityManager::class.java)
+            val info = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 8)
+                .firstOrNull { it.processName.endsWith(":llm") }
+            if (info != null) {
+                val why = when (info.reason) {
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "Android lo cerró por falta de memoria"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "fallo nativo del motor"
+                    ApplicationExitInfo.REASON_CRASH -> "fallo de la app"
+                    ApplicationExitInfo.REASON_SIGNALED -> "señal ${info.status}"
+                    ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "uso excesivo de recursos"
+                    else -> "código ${info.reason}"
+                }
+                sb.append("\n\nMotivo técnico: ").append(why)
+                if (!info.description.isNullOrBlank()) sb.append(" (").append(info.description).append(")")
+                if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    try {
+                        val raw = info.traceInputStream?.use { it.readBytes() }
+                        if (raw != null) {
+                            val lines = Regex("[ -~]{6,}").findAll(String(raw, Charsets.ISO_8859_1)).map { it.value }
+                                .filter { l -> l.contains("ggml", true) || l.contains("llama", true) || l.contains("abort", true) || l.contains("SIG") }
+                                .distinct().take(8).toList()
+                            if (lines.isNotEmpty()) sb.append("\nTraza: ").append(lines.joinToString(" | ").take(500))
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Throwable) {}
+        try {
+            val f = File(ctx.filesDir, "native_err.txt")
+            if (f.exists()) {
+                val tail = f.readText().lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | ").take(400)
+                if (tail.isNotBlank()) sb.append("\nÚltimo aviso del motor: ").append(tail)
+            }
+        } catch (_: Exception) {}
+        return sb.toString()
     }
 
     /**
