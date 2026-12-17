@@ -169,16 +169,6 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     "Evita que el modelo repita palabras. 1,05 es lo habitual.") { v -> vm.updateSettings { it.copy(repeatPenalty = (v * 100).toInt() / 100f) } }
                 Text("Estos ajustes (temperatura, top-p, top-k, penalización y máx. tokens) se guardan por separado para cada modelo.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Checkbox(checked = s.forceReasoning, onCheckedChange = { v -> vm.updateSettings { it.copy(forceReasoning = v) } })
-                    Column(Modifier.weight(1f)) {
-                        Text("Razonar paso a paso (experimental)", style = MaterialTheme.typography.titleSmall)
-                        Text("Pide a los modelos que no razonan solos (como Nemotron) que piensen antes de responder; verás el " +
-                            "razonamiento en un bloque desplegable. Gasta más tokens y puede no funcionar con todos. " +
-                            "El LFM2.5 ya razona siempre.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
                 TextButton(onClick = { vm.resetModelSettings() }) { Text("Restablecer a los valores recomendados de este modelo") }
 
                 SliderRow("Hilos de CPU", if (s.threads == 0) "automático" else "${s.threads}", s.threads.toFloat(), 0f..8f, 7,

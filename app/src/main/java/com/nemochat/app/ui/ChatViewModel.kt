@@ -129,12 +129,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = a.settings.value
         val chatId = _activeId.value
         val botId = nextId++
-        // «Razonar paso a paso»: para modelos que no razonan solos se les pide en el system prompt.
-        val reasons = models.installed.value?.name?.contains("LFM", ignoreCase = true) == true
-        val sys = if (s.forceReasoning && !reasons)
-            s.systemPrompt + "\n\nAntes de responder, razona paso a paso dentro de <think> y </think>. " +
-                "Después, fuera de esas etiquetas, da solo la respuesta final."
-        else s.systemPrompt
+        val sys = s.systemPrompt
         // Contexto para el modelo: solo mensajes válidos (sin errores ni respuestas vacías)
         val turns = _messages.value.filter { !it.isError && it.text.isNotBlank() }.map { it.role to it.text }
         _messages.value = _messages.value + ChatMessage(botId, "assistant", "")
