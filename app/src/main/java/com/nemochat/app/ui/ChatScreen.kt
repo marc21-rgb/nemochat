@@ -47,6 +47,8 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var toDelete by remember { mutableStateOf<Conversation?>(null) }
     var toRename by remember { mutableStateOf<Conversation?>(null) }
+    val contextUse by vm.contextUse.collectAsStateWithLifecycle()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -160,13 +162,19 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                 )
             },
             bottomBar = {
-                InputBar(
-                    value = input, onValueChange = { input = it },
-                    enabled = status is UiStatus.Ready,
-                    generating = generating,
-                    onSend = { vm.send(input); input = "" },
-                    onStop = vm::stop,
-                )
+                Column {
+                    if (messages.isNotEmpty()) ContextBar(contextUse)
+                    InputBar(
+                        value = input, onValueChange = { input = it },
+                        enabled = status is UiStatus.Ready,
+                        generating = generating,
+                        onSend = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            vm.send(input); input = ""
+                        },
+                        onStop = vm::stop,
+                    )
+                }
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
@@ -176,7 +184,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit) {
                     Column(Modifier.fillMaxSize()) {
                         if (status !is UiStatus.Ready) ModelSetupCard(status, vm, Modifier.padding(12.dp), compact = true)
                         if (messages.isEmpty()) {
-                            EmptyChat(ready = status is UiStatus.Ready, onPick = vm::send, modifier = Modifier.weight(1f).fillMaxWidth())
+                            EmptyChat(ready = status is UiStatus.Ready, onPick = { input = it }, modifier = Modifier.weight(1f).fillMaxWidth())
                         } else {
                             LazyColumn(
                                 state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -294,7 +302,7 @@ private fun ModelPicker(models: List<java.io.File>, active: java.io.File?, onSel
     Box {
         Surface(onClick = { open = true }, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.labelMedium)
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
             }
         }
@@ -324,16 +332,16 @@ private fun StatusLine(status: UiStatus) {
             "Descargando$pct" to MaterialTheme.colorScheme.tertiary
         }
         is UiStatus.Importing -> "Importando…" to MaterialTheme.colorScheme.tertiary
-        is UiStatus.Loading -> "Cargando modelo…" to MaterialTheme.colorScheme.tertiary
-        is UiStatus.Ready -> (if (status.asleep) "En reposo (RAM libre)" else "Listo") to MaterialTheme.colorScheme.tertiary
+        is UiStatus.Loading -> "Cargando…" to MaterialTheme.colorScheme.tertiary
+        is UiStatus.Ready -> (if (status.asleep) "En reposo" else "Listo") to MaterialTheme.colorScheme.tertiary
         is UiStatus.Error -> "Error" to MaterialTheme.colorScheme.error
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, softWrap = false)
         val ver = appVersion(androidx.compose.ui.platform.LocalContext.current).removePrefix("compilación ")
-        if (ver.isNotBlank()) Text("  ·  v$ver", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ver.isNotBlank()) Text("  ·  v$ver", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
     }
 }
 
@@ -456,7 +464,7 @@ private fun MessageFooter(m: ChatMessage, showCopy: Boolean, regenLabel: String?
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyChat(ready: Boolean, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    val ideas = listOf("Explícame algo interesante", "Ayúdame a escribir un correo", "Dame ideas para la cena", "Resume un concepto difícil")
+    val ideas = listOf("Traduce al español: ", "Resume este texto: ", "Corrige la ortografía de: ", "Explícame algo interesante")
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Text("¿En qué puedo ayudarte?", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
@@ -542,6 +550,27 @@ private fun TypingDots() {
 }
 
 // --------------------------------------------------------------------------- entrada
+
+/** Barra fina con lo llena que está la memoria (contexto) de la conversación; solo aparece a partir del 50 %. */
+@Composable
+private fun ContextBar(use: Float) {
+    if (use < 0.5f) return
+    val warn = use >= 0.85f
+    val color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    val pct = (use * 100).toInt().coerceAtMost(999)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp)) {
+        Text(
+            if (warn) "Memoria de la conversación casi llena (~$pct %). Empieza un chat nuevo o sube el «Contexto máximo» en Ajustes."
+            else "Memoria de la conversación: ~$pct %",
+            style = MaterialTheme.typography.labelSmall, color = color,
+        )
+        Spacer(Modifier.height(3.dp))
+        LinearProgressIndicator(
+            progress = { use.coerceIn(0f, 1f) }, color = color, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+        )
+    }
+}
 
 @Composable
 private fun InputBar(

@@ -47,6 +47,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableStateFlow(store.load(_activeId.value))
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
+    /** Estimación (0..1) de cuánto del contexto ocupa la conversación (≈ 3,2 caracteres por token). */
+    val contextUse: StateFlow<Float> = combine(_messages, settings) { msgs, s ->
+        val chars = s.systemPrompt.length + msgs.filter { !it.isError }.sumOf { it.text.length + 12 }
+        (chars / 3.2f) / s.contextSize.coerceAtLeast(1)
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, 0f)
+
     private val _generating = MutableStateFlow(false)
     val generating: StateFlow<Boolean> = _generating.asStateFlow()
 
