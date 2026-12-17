@@ -226,6 +226,7 @@ Java_com_nemochat_app_llm_NativeLlama_nativeGenerate(JNIEnv *env, jobject, jlong
     llama_sampler *smpl = nullptr;
     try {
         e->stop.store(false);
+        if (max_tokens <= 0) max_tokens = 1 << 30;   // sin límite: termina el modelo o se llena el contexto
 
         // 1) Mensajes
         Msgs msgs;

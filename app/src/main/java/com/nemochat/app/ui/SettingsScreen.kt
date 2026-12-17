@@ -162,8 +162,16 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     "Muestrea solo entre los tokens más probables que sumen p") { v -> vm.updateSettings { it.copy(topP = (v * 20).toInt() / 20f) } }
                 SliderRow("Top-k", if (s.topK == 0) "desactivado" else "${s.topK}", s.topK.toFloat(), 0f..100f, 19,
                     "Nº máximo de candidatos por token (0 = sin límite)") { v -> vm.updateSettings { it.copy(topK = (v / 5).toInt() * 5) } }
-                SliderRow("Máx. tokens de respuesta", "${s.maxTokens}", s.maxTokens.toFloat(), 64f..4096f, 62,
-                    "Los modelos que razonan antes de responder (como LFM2.5) necesitan un valor alto, 1024 o más.") { v -> vm.updateSettings { it.copy(maxTokens = (v / 64).toInt() * 64) } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Sin límite de longitud", style = MaterialTheme.typography.titleSmall)
+                        Text("La respuesta sigue hasta que el modelo termine o se llene la memoria de la conversación. Siempre puedes pulsar Detener.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = s.maxTokens == 0, onCheckedChange = { on -> vm.updateSettings { it.copy(maxTokens = if (on) 0 else 1536) } })
+                }
+                if (s.maxTokens > 0) SliderRow("Máx. tokens de respuesta", "${s.maxTokens}", s.maxTokens.toFloat(), 64f..4096f, 62,
+                    "Los modelos que razonan antes de responder (como LFM2.5) necesitan un valor alto, 1024 o más.") { v -> vm.updateSettings { it.copy(maxTokens = ((v / 64).toInt() * 64).coerceAtLeast(64)) } }
                 Text("Razonamiento (modelos que piensan antes de responder)", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Sin límite" to -1, "Largo" to 1000, "Corto" to 300, "Nada" to 0).forEach { (label, v) ->

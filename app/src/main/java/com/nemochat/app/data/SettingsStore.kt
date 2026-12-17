@@ -31,7 +31,8 @@ data class AppSettings(
     val temperature: Float = 0.7f,
     val topP: Float = 0.9f,
     val topK: Int = 40,
-    val maxTokens: Int = 512,
+    /** Máx. tokens de respuesta; 0 = sin límite (solo se detiene al terminar o al llenarse el contexto). */
+    val maxTokens: Int = 0,
     /** Penalización por repetir palabras (1,0 = desactivada). */
     val repeatPenalty: Float = 1.0f,
     /** Tokens máximos que puede «pensar» un modelo que razona antes de responder; -1 = sin límite, 0 = no razona. */
@@ -71,6 +72,12 @@ class SettingsStore(context: Context) {
         if (!sp.getBoolean("ctx8kDone", false)) {
             val e = sp.edit().putBoolean("ctx8kDone", true)
             if (sp.getInt("contextSize", 8192) == 4096) e.putInt("contextSize", 8192)
+            e.apply()
+        }
+        // Una sola vez: la respuesta pasa a no tener límite de tokens (también en los ajustes guardados por modelo).
+        if (!sp.getBoolean("noTokenLimitDone", false)) {
+            val e = sp.edit().putBoolean("noTokenLimitDone", true).putInt("maxTokens", 0)
+            sp.all.keys.filter { it.startsWith("p_") && it.endsWith("_maxTokens") }.forEach { e.putInt(it, 0) }
             e.apply()
         }
         return try {
@@ -117,7 +124,7 @@ class SettingsStore(context: Context) {
         val d = AppSettings()
         return if (modelName.contains("LFM", ignoreCase = true))
             // Recomendación del fabricante (Liquid AI): temp 0,2 · top-k 80 · penalización 1,05; razona antes de responder.
-            d.copy(temperature = 0.2f, topP = 1.0f, topK = 80, repeatPenalty = 1.05f, maxTokens = 1536)
+            d.copy(temperature = 0.2f, topP = 1.0f, topK = 80, repeatPenalty = 1.05f, maxTokens = 0)
         else d
     }
 
